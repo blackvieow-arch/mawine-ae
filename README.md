@@ -1,0 +1,57 @@
+# mawine-ae
+
+Эмулятор старых Android-прошивок для современного телефона: стоковые TouchWiz, MIUI,
+HTC Sense и AOSP запускаются прямо на устройстве, без root и без ПК. Форк
+[AEmulator](https://github.com/uxazu/AEmulator) (GPL-3.0) с собственными исправлениями
+и брендингом.
+
+Пакет называется `dev.retrodroid` (историческое имя), чтобы существующие образы и данные
+не потерялись при переименовании. Ставится рядом с оригинальным AEmulator.
+
+## Что уже работает
+
+- **Samsung GT-I9500, TouchWiz 5.0.1** — загрузка до локскрина и рабочего стола,
+  рабочий Samsung-лончер, Settings, клавиатура, установка APK.
+- **Nexus 4, AOSP 4.4.4** — рабочий стол и приложения.
+- **Xiaomi Redmi 1S, MIUI 8 (4.4.2)** — доходит до мастера настройки.
+- **Samsung GT-I9100, TouchWiz 2.3.3** — грузится, остаётся нестабильность binder.
+
+В разработке: Samsung SM-G900F 6.0.1 (упирается в binder для 6.0 в старом движке).
+
+## Сборка
+
+Нужны JDK 21 и Android SDK 36 (NDK не требуется — нативные бинарники лежат в `jniLibs`).
+
+```bash
+JAVA_HOME=/path/to/jdk21 ./gradlew :app:assembleStandardDebug
+# app/build/outputs/apk/standard/debug/app-standard-debug.apk
+```
+
+CI: `.github/workflows/build.yml` собирает debug APK на каждый push.
+
+## Отличия от AEmulator
+
+- `consumerir` отключается на Android 5.0/6.0 — без этого Samsung system_server
+  падает на «FEATURE_CONSUMER_IR present, but no IR HAL loaded».
+- Samsung 5.x: распаковка `*.odex.xz` и ссылки в `data/dalvik-cache/arm`.
+- Заглушка `Exynos.HWCService` для 5.0.
+- Гостевая служба `nfc` — Samsung Settings не падает на null-адаптере.
+- На Samsung 6.0: заглушки AT-демультиплексора (DDEXE/Rmc) и аудиослужб.
+- Автоматическая установка Simple Keyboard после первой загрузки (на Samsung 5.0 —
+  с назначением по умолчанию и отключением падающего SamsungIME).
+- LMK по объёму RAM, пробуждение экрана, подробные журналы и диагностика импорта.
+- Своё имя и оформление.
+
+Подробности: [FORK.md](FORK.md), [CHANGELOG.md](CHANGELOG.md), `docs/`.
+
+## Лицензия и благодарности
+
+Проект распространяется под **GPL-3.0**, как и AEmulator. Исходники обязаны оставаться
+доступными при распространении APK.
+
+- [AEmulator](https://github.com/uxazu/AEmulator) — движок и нативные компоненты (GPL-3.0).
+- [SENSES](https://github.com/Istratii-tech/SENSES) — основа AEmulator.
+- [Simple Keyboard](https://github.com/rkkr/simple-keyboard) — клавиатура для гостя (GPL-3.0),
+  поставляется как APK в `app/src/main/assets/engines/common/SimpleKeyboard.apk`.
+
+См. [NOTICE](NOTICE).

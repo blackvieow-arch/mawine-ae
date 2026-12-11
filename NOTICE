@@ -1,0 +1,35 @@
+mawine-ae — third-party components
+===================================
+
+This project is a fork of AEmulator and is distributed under GPL-3.0. The full
+license text is in LICENSE.
+
+AEmulator
+---------
+Copyright (c) the AEmulator authors (uxazu and contributors).
+https://github.com/uxazu/AEmulator
+License: GPL-3.0.
+The engine, the native binaries under app/src/main/assets/engines and
+app/src/main/jniLibs, and parts of the source are derived from AEmulator.
+
+SENSES
+------
+AEmulator itself is based on SENSES.
+https://github.com/Istratii-tech/SENSES
+
+Simple Keyboard
+---------------
+Copyright (c) rkkr and contributors.
+https://github.com/rkkr/simple-keyboard
+License: GPL-3.0.
+The guest keyboard APK is included at
+app/src/main/assets/engines/common/SimpleKeyboard.apk so that firmwares whose
+own IME cannot start (Samsung 5.0: SamsungIME) still get a working keyboard.
+The corresponding source is the upstream repository above.
+
+Android Open Source Project
+---------------------------
+Parts of the engine and the guest-side shims are derived from the Android Open
+Source Project (Apache License 2.0), and the emulated firmware images remain the
+property of their respective vendors. No firmware images are distributed in this
+repository.
