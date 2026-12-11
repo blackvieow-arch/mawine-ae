@@ -18,6 +18,12 @@ HTC Sense и AOSP запускаются прямо на устройстве, �
 
 В разработке: Samsung SM-G900F 6.0.1 (упирается в binder для 6.0 в старом движке).
 
+## Скачать
+
+- Актуальная версия: [Releases](https://github.com/blackvieow-arch/mawine-ae/releases/latest).
+- Архив старых версий **0.1.0–0.2.6** (19 APK, ~1.4 ГБ):
+  [archive-0.1.0-0.2.6](https://github.com/blackvieow-arch/mawine-ae/releases/tag/archive-0.1.0-0.2.6).
+
 ## Сборка
 
 Нужны JDK 21 и Android SDK 36 (NDK не требуется — нативные бинарники лежат в `jniLibs`).
