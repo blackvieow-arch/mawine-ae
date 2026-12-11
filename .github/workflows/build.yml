@@ -26,5 +26,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RetroDroid-debug-apk
+          name: mawine-ae-debug-apk
           path: app/build/outputs/apk/standard/debug/app-standard-debug.apk
