@@ -256,6 +256,8 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
 
         // 1. дерево
         val fixer = TreeFixer(ctx, paths, img, ::log)
+        // our audio HAL was parked as a directory to keep a hanging AudioFlinger from blocking the boot
+        if (settings.audio) File(paths.root, "system/lib/hw/audio.primary.default.so").takeIf { it.isDirectory }?.deleteRecursively()
         fixer.fixup()
         // политика звука уже подменялась раньше — обновить её файлы (обёртка/AOSP) до текущей версии
         if (File(paths.root, "system/.aemu-parked/system#lib#hw#audio_policy.default.so").isFile) swapAudioPolicy()
@@ -468,7 +470,16 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         // MediaTek: libaudioflinger сам работает с устройством /dev/eac (звуковой драйвер MTK) и читает из
         // него — наш канал звука под тем же именем его вешает, а за ним mediaserver и всю систему.
         // Для MTK /dev/eac ведёт в /dev/null: без звука, но без зависания.
-        if (TreeFixer.isMtkAudio(paths.root)) {
+        if (!s.audio) {
+            // AudioFlinger of some firmwares blocks system_server on the first track (Samsung 5.0: -12,
+            // "no control block"): with the HAL parked the system boots, just without sound
+            val hal = File(paths.root, "system/lib/hw/audio.primary.default.so")
+            val parked = File(paths.root, "system/.aemu-parked/system#lib#hw#audio.primary.default.so")
+            if (hal.isFile) {
+                parked.parentFile?.mkdirs(); parked.delete(); hal.renameTo(parked)
+            }
+            log("audio: disabled by the setting (no sound)")
+        } else if (TreeFixer.isMtkAudio(paths.root)) {
             runCatching {
                 val eac = audio.fifo
                 if (!isLinkTo(eac, "/dev/null")) { eac.delete(); android.system.Os.symlink("/dev/null", eac.absolutePath) }
@@ -1181,7 +1192,16 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         val parked = File(paths.root, "system/.aemu-parked/system#lib#hw#audio_policy.default.so")
         // MediaTek: AudioPolicyService переделан (другие ops и слоты), политика AOSP в нём падает.
         // Родная политика MTK падала только из-за проверки DRVB, которую теперь снимает TreeFixer
-        if (TreeFixer.isMtkAudio(paths.root)) {
+        if (!s.audio) {
+            // AudioFlinger of some firmwares blocks system_server on the first track (Samsung 5.0: -12,
+            // "no control block"): with the HAL parked the system boots, just without sound
+            val hal = File(paths.root, "system/lib/hw/audio.primary.default.so")
+            val parked = File(paths.root, "system/.aemu-parked/system#lib#hw#audio.primary.default.so")
+            if (hal.isFile) {
+                parked.parentFile?.mkdirs(); parked.delete(); hal.renameTo(parked)
+            }
+            log("audio: disabled by the setting (no sound)")
+        } else if (TreeFixer.isMtkAudio(paths.root)) {
             if (parked.isFile) runCatching {
                 parked.copyTo(f, overwrite = true); parked.delete(); aosp.delete()
                 log("audio: MediaTek, restored stock audio_policy")

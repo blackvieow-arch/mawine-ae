@@ -36,6 +36,8 @@
     <string name="vs_screen_hint">Чем меньше экран — тем быстрее работает система.</string>
     <string name="vs_perf">Производительность</string>
     <string name="vs_gpu">GPU телефона</string>
+    <string name="vs_audio">Звук</string>
+    <string name="vs_audio_sub">Выключите, если система зависает при загрузке: аудио-HAL убирается, звука не будет.</string>
     <string name="vs_gpu_sub">Аппаратная графика через GL-мост. Выключите, если картинка ломается.</string>
     <string name="vs_hwui">Аппаратное ускорение приложений (hwui)</string>
     <string name="vs_hwui_sub">Плавнее, но на части прошивок бывают артефакты.</string>
