@@ -22,7 +22,7 @@ HTC Sense и AOSP запускаются прямо на устройстве, �
 
 - Актуальная версия: [Releases](https://github.com/blackvieow-arch/mawine-ae/releases/latest).
 - Архив старых версий **0.1.0–0.2.6** (19 APK, ~1.4 ГБ):
-  [archive-0.1.0-0.2.6](https://github.com/blackvieow-arch/mawine-ae/releases/tag/archive-0.1.0-0.2.6).
+  [archive](https://github.com/blackvieow-arch/mawine-ae/releases/tag/archive).
 
 ## Сборка
 
