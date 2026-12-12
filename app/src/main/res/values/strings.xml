@@ -74,6 +74,7 @@
     <string name="close">Close</string>
     <string name="retry">Try again</string>
     <string name="st_preparing">Preparing</string>
+    <string name="st_restarting">Restarting the machine…</string>
     <string name="st_booting">Booting system · %1$d s</string>
     <string name="st_stopping">Shutting down</string>
     <string name="first_boot_hint">The first boot takes longer: the system optimizes apps.</string>

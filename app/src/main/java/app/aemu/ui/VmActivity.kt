@@ -166,6 +166,7 @@ class VmActivity : ComponentActivity() {
         // the overlay pads itself (status bar, navigation bar, keyboard): the terminal stays above the keyboard
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val id = intent.getStringExtra(EXTRA_ID)
+        autoRetried = intent.getBooleanExtra(EXTRA_AUTO_RETRY, false)
         val cur = VmHost.vm
         val img = ((if (id != null) ImageStore.get(this, id) else null) ?: cur?.img)
             ?.let { if (cur?.img?.id == it.id) it else app.aemu.importer.Analyzer.refresh(this, it).effective() }
@@ -177,7 +178,7 @@ class VmActivity : ComponentActivity() {
              (cur.state == GuestVm.State.RUNNING && !cur.guestAlive()))) {
             thread(name = "vm-restart") {
                 cur.stop()
-                runOnUiThread { restartProcess(img.id, intent.getBooleanExtra(EXTRA_RECOVERY, false)) }
+                runOnUiThread { restartProcess(img.id, intent.getBooleanExtra(EXTRA_RECOVERY, false), autoRetried) }
             }
             return
         }
@@ -658,18 +659,20 @@ class VmActivity : ComponentActivity() {
             }) { Text(stringResource(R.string.m_reset)) } })
     }
 
-    private fun rebootVm(recovery: Boolean = false) {
+    private var autoRetried = false
+    private fun rebootVm(recovery: Boolean = false, autoRetry: Boolean = false) {
         val id = vm.img.id
         thread {
             vm.stop()
             VmHost.vm = null
             // the GL bridge cannot come up twice in one process, so a reboot restarts the :vm process
-            runOnUiThread { restartProcess(id, recovery) }
+            runOnUiThread { restartProcess(id, recovery, autoRetry) }
         }
     }
 
-    private fun restartProcess(id: String, recovery: Boolean = false) {
+    private fun restartProcess(id: String, recovery: Boolean = false, autoRetry: Boolean = false) {
         val i = Intent(this, VmActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_RECOVERY, recovery)
+            .putExtra(EXTRA_AUTO_RETRY, autoRetry)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pi = android.app.PendingIntent.getActivity(this, 1, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_CANCEL_CURRENT)
         val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
@@ -954,6 +957,15 @@ class VmActivity : ComponentActivity() {
         ) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state == GuestVm.State.FAILED) {
+                    // after an unclean stop the first boot can die early (dalvik-cache/data not flushed):
+                    // a fresh :vm process boots fine, so retry once automatically instead of showing an error
+                    if (!autoRetried && seconds in 1..45) {
+                        autoRetried = true
+                        LaunchedEffect(Unit) { delay(700); rebootVm(autoRetry = true) }
+                        LoadingIndicator(Modifier.size(64.dp))
+                        Spacer(Modifier.height(16.dp))
+                        Text(stringResource(R.string.st_restarting), style = MaterialTheme.typography.titleMedium)
+                    } else {
                     Text(stringResource(R.string.failed_start), style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
                     Text(vm.failure ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -961,6 +973,7 @@ class VmActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { stopVm() }) { Text(stringResource(R.string.close)) }
                         Button(onClick = { rebootVm() }) { Text(stringResource(R.string.retry)) }
+                    }
                     }
                 } else {
                     LoadingIndicator(Modifier.size(64.dp))
@@ -1121,6 +1134,7 @@ class VmActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ID = "id"
         const val EXTRA_RECOVERY = "recovery"
+        const val EXTRA_AUTO_RETRY = "autoRetry"
         fun start(ctx: Context, id: String, recovery: Boolean = false) {
             ctx.startActivity(Intent(ctx, VmActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_RECOVERY, recovery)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
