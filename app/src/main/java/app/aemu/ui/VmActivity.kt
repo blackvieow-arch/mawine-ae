@@ -672,7 +672,12 @@ class VmActivity : ComponentActivity() {
         val i = Intent(this, VmActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_RECOVERY, recovery)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pi = android.app.PendingIntent.getActivity(this, 1, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_CANCEL_CURRENT)
-        (getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 400, pi)
+        val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        val at = System.currentTimeMillis() + 400
+        // an inexact alarm may be deferred by the OS/MIUI for minutes: the app is killed right after this call,
+        // so the relaunch has to be exact (targetSdk 28 is exempt from the exact-alarm restriction)
+        runCatching { am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC, at, pi) }
+            .onFailure { am.set(android.app.AlarmManager.RTC, at, pi) }
         finishAndRemoveTask()
         android.os.Process.killProcess(android.os.Process.myPid())
     }
