@@ -15,7 +15,7 @@
 | Устройство | Android | Оболочка | Движок | Настройки | Статус | Что известно |
 |---|---|---|---|---|---|---|
 | Google Nexus 4 (occam, KTU84P) | 4.4.4 | AOSP | KK | GPU off, RAM авто | ✅ | рабочий стол и приложения; звук/камера не проверялись |
-| Samsung GT-I9500 (I9500XXUHOD4) | 5.0.1 | TouchWiz | KK | GPU off, RAM 2048 | ✅ | локскрин, рабочий стол, дровер, Settings, клавиатура. Нужны: `consumerir` off, заглушка `nfc`, Simple Keyboard вместо SamsungIME |
+| Samsung GT-I9500 (I9500XXUHOD4) | 5.0.1 | TouchWiz | KK | GPU off, RAM 2048, звук off | ✅ | локскрин, рабочий стол, дровер, Settings, клавиатура. Нужны: `consumerir` off, заглушка `nfc`, Simple Keyboard вместо SamsungIME, «Звук» off (иначе AudioFlinger вешает загрузку) |
 | Xiaomi Redmi 1S (HM2014011) | 4.4.2 | MIUI V8 | KK | GPU off, RAM 1024 | ✅ | доходит до мастера настройки; звук/камера не проверялись. Образ позже удалён для места, прошивка протестирована |
 | Samsung GT-I9100 (I9100XEKE1) | 2.3.3 | TouchWiz | legacy (2.x) | GPU on, RAM 1024 | 🟡 | грузится до TouchWiz, но нестабилен binder («Package manager has died») |
 | Samsung SM-G900F (G900FXXS1CQD1) | 6.0.1 | TouchWiz | KK (32-бит) | GPU on | ❌ | импорт уже с `boot.img`; system_server стартует, но `mediaserver` падает в binder 6.0, `AudioService` висит в `muteMicrophone`. Нужен N64-движок (64-битная прошивка) или новый binderd |
