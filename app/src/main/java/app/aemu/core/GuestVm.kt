@@ -1318,6 +1318,9 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
 
     // ------------------------------------------------------------------ служебное
 
+    /** zygote is alive — a RUNNING VM whose zygote died is a leftover and cannot boot again in this process */
+    fun guestAlive(): Boolean = synchronized(procs) { procs["zygote"]?.isAlive == true }
+
     fun bootSeconds(): Long = if (bootAt == 0L) 0 else ((if (bootDoneAt > 0) bootDoneAt else System.currentTimeMillis()) - bootAt) / 1000
 
     /**

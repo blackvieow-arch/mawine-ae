@@ -170,6 +170,17 @@ class VmActivity : ComponentActivity() {
         val img = ((if (id != null) ImageStore.get(this, id) else null) ?: cur?.img)
             ?.let { if (cur?.img?.id == it.id) it else app.aemu.importer.Analyzer.refresh(this, it).effective() }
         if (img == null) { finish(); return }
+        // a failed/stopped VM (or one whose zygote died) cannot boot again in this process: the GL bridge is
+        // created once per process. A tap on such a card must start a fresh :vm process, like a cold start.
+        if (cur != null && cur.img.id == img.id &&
+            (cur.state == GuestVm.State.FAILED || cur.state == GuestVm.State.STOPPED ||
+             (cur.state == GuestVm.State.RUNNING && !cur.guestAlive()))) {
+            thread(name = "vm-restart") {
+                cur.stop()
+                runOnUiThread { restartProcess(img.id, intent.getBooleanExtra(EXTRA_RECOVERY, false)) }
+            }
+            return
+        }
         if (cur != null && cur.img.id != img.id && cur.state != GuestVm.State.STOPPED) {
             // в процессе уже живёт другая машина — её надо сначала остановить
             cur.stop()
@@ -944,7 +955,7 @@ class VmActivity : ComponentActivity() {
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { stopVm() }) { Text(stringResource(R.string.close)) }
-                        Button(onClick = { thread { vm.stop(); vm.boot() } }) { Text(stringResource(R.string.retry)) }
+                        Button(onClick = { rebootVm() }) { Text(stringResource(R.string.retry)) }
                     }
                 } else {
                     LoadingIndicator(Modifier.size(64.dp))
