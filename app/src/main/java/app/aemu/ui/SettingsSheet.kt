@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +54,9 @@ private val RESOLUTIONS = listOf(
     Res("720×1280", 720, 1280, 320),
 )
 
-private val RAM_STEPS = listOf(0, 256, 512, 768, 1024, 1536, 2048, 3072, 4096)
+private val RAM_STEPS = listOf(0, 256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192)
+private const val RAM_CUSTOM_MIN = 128
+private const val RAM_CUSTOM_MAX = 16384
 
 @Composable
 fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -> Unit) {
@@ -108,14 +111,47 @@ fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -
                 if (has32) stringResource(R.string.vs_native32_sub) else stringResource(R.string.vs_native32_unsupported),
                 s.native32 && has32
             ) { if (has32) s = s.copy(native32 = it) }
+            val ramCustom = s.ramMb !in RAM_STEPS
+            var ramText by remember { mutableStateOf(if (ramCustom) s.ramMb.toString() else "") }
+            var ramPrev by remember { mutableStateOf(0) }
             val ramIdx = RAM_STEPS.indexOf(s.ramMb).coerceAtLeast(0)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.vs_ram)) },
                 supportingContent = {
                     Column {
-                        Text(if (s.ramMb == 0) stringResource(R.string.vs_ram_auto) else "${s.ramMb} MB")
-                        Slider(value = ramIdx.toFloat(), onValueChange = { s = s.copy(ramMb = RAM_STEPS[it.toInt()]) },
-                            valueRange = 0f..RAM_STEPS.lastIndex.toFloat(), steps = RAM_STEPS.size - 2)
+                        if (ramCustom) {
+                            OutlinedTextField(
+                                value = ramText,
+                                onValueChange = { v ->
+                                    val t = v.filter(Char::isDigit).take(5)
+                                    ramText = t
+                                    t.toIntOrNull()?.coerceIn(RAM_CUSTOM_MIN, RAM_CUSTOM_MAX)?.let { s = s.copy(ramMb = it) }
+                                },
+                                label = { Text(stringResource(R.string.vs_ram_custom_mb)) },
+                                placeholder = { Text("$RAM_CUSTOM_MIN–$RAM_CUSTOM_MAX") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Text(if (s.ramMb == 0) stringResource(R.string.vs_ram_auto) else "${s.ramMb} MB")
+                            Slider(value = ramIdx.toFloat(), onValueChange = { s = s.copy(ramMb = RAM_STEPS[it.toInt()]) },
+                                valueRange = 0f..RAM_STEPS.lastIndex.toFloat(), steps = RAM_STEPS.size - 2)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = ramCustom, onCheckedChange = { on ->
+                                if (on) {
+                                    ramPrev = s.ramMb
+                                    val v = ramText.toIntOrNull()?.takeIf { it in RAM_CUSTOM_MIN..RAM_CUSTOM_MAX } ?: 5120
+                                    ramText = v.toString()
+                                    s = s.copy(ramMb = v)
+                                } else {
+                                    ramText = ""
+                                    s = s.copy(ramMb = if (ramPrev in RAM_STEPS) ramPrev else 4096)
+                                }
+                            })
+                            Text(stringResource(R.string.vs_ram_custom))
+                        }
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
