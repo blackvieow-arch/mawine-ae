@@ -11,7 +11,7 @@ data class VmSettings(
     /** аппаратная отрисовка через GPU телефона (иначе программный растеризатор прошивки) */
     val gpu: Boolean = true,
     /** sound: the firmware's audio HAL and the host AudioTrack are set up; off parks the HAL (boots even when AudioFlinger hangs) */
-    val audio: Boolean = true,
+    val audio: Boolean = false,
     /** hwui в гостевых приложениях (4.x) */
     val hwui: Boolean = true,
     /** JIT Dalvik; без него стабильнее, но медленнее */
