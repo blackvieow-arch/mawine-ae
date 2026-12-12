@@ -1511,6 +1511,18 @@ class TreeFixer(
             "usb/type" to "USB", "usb/online" to "0",
         )
         for ((rel, v) in bat) File(base, rel).let { if (!it.isFile) { it.parentFile?.mkdirs(); it.writeText(v + "\n") } }
+        // the image settings may force the battery status (charging/discharging/…) at every boot
+        val forcedStatus = img.settings.batteryStatus
+        if (forcedStatus in 2..5) runCatching {
+            val ac = if (forcedStatus == 3) "0" else "1"
+            val st = when (forcedStatus) { 2 -> "Charging"; 3 -> "Discharging"; 4 -> "Not charging"; else -> "Full" }
+            for ((rel, v) in mapOf("battery/status" to st, "ac/online" to ac)) {
+                val f = File(base, rel)
+                f.parentFile?.mkdirs()
+                if (f.exists()) f.setWritable(true, false)
+                f.writeText(v + "\n")
+            }
+        }
         healthdRelativeSysfs(base)
         personalityNoop()
         parkNfc()

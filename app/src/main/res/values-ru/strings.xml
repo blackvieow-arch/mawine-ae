@@ -115,6 +115,12 @@
     <string name="vs_ram_auto">Автоматически</string>
     <string name="vs_ram_custom">Своё значение</string>
     <string name="vs_ram_custom_mb">Размер, МБ</string>
+    <string name="vs_bat_status">Статус батареи</string>
+    <string name="vs_bat_auto">Как есть</string>
+    <string name="vs_bat_charging">Зарядка</string>
+    <string name="vs_bat_discharging">Разряд</string>
+    <string name="vs_bat_not">Не заряжается</string>
+    <string name="vs_bat_full">Полный</string>
     <string name="vs_radio_title">Радио</string>
     <string name="vs_radio">Эмуляция радиомодуля</string>
     <string name="vs_radio_sub">Телефония, IMEI и сеть. Выкл.: прошивка ведёт себя как Wi-Fi планшет</string>

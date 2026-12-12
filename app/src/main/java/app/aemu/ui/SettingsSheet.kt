@@ -158,6 +158,23 @@ fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -
             )
             Toggle(stringResource(R.string.vs_lowram), stringResource(R.string.vs_lowram_sub), s.lowRam) { s = s.copy(lowRam = it) }
             Toggle(stringResource(R.string.vs_proxy), stringResource(R.string.vs_proxy_sub), s.netProxy) { s = s.copy(netProxy = it) }
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.vs_bat_status)) },
+                supportingContent = {
+                    Column {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.FilterChip(selected = s.batteryStatus == 0, onClick = { s = s.copy(batteryStatus = 0) }, label = { Text(stringResource(R.string.vs_bat_auto)) })
+                            androidx.compose.material3.FilterChip(selected = s.batteryStatus == 2, onClick = { s = s.copy(batteryStatus = 2) }, label = { Text(stringResource(R.string.vs_bat_charging)) })
+                            androidx.compose.material3.FilterChip(selected = s.batteryStatus == 3, onClick = { s = s.copy(batteryStatus = 3) }, label = { Text(stringResource(R.string.vs_bat_discharging)) })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.FilterChip(selected = s.batteryStatus == 4, onClick = { s = s.copy(batteryStatus = 4) }, label = { Text(stringResource(R.string.vs_bat_not)) })
+                            androidx.compose.material3.FilterChip(selected = s.batteryStatus == 5, onClick = { s = s.copy(batteryStatus = 5) }, label = { Text(stringResource(R.string.vs_bat_full)) })
+                        }
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
 
             Spacer(Modifier.height(8.dp))
             Text(stringResource(R.string.vs_radio_title), style = MaterialTheme.typography.titleMedium)
