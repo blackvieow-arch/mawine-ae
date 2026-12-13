@@ -1373,6 +1373,8 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
      */
     private fun installKeyboard() {
         if (img.api < 19) return
+        // only the firmwares that need it: Samsung 5.0 (SamsungIME crash loop) and Nexus images (no IME)
+        if (!(img.model.contains("Nexus", true) || img.model.startsWith("GT-I9500"))) return
         val stamp = File(paths.bin, "keyboard.stamp")
         if (stamp.isFile) return
         val sd = Sdcard.hostDir(paths) ?: return

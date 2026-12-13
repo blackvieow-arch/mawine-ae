@@ -648,8 +648,8 @@ class TreeFixer(
         // reach the phone through the same 32-bit HALs as on the other engines
         if (File(root, "system/bin/mediaserver").let { it.isFile && !isElf64(it) }) {
             // Samsung's audio_format_t is 64 bits wide (5.1: "%lld not supported", 6.0: "%llx not valid"): its AudioFlinger takes a format from the HAL in two registers
-            val audioHal = if (kernel.wideAudioFormat && contains(File(root, "system/lib/libaudioflinger.so"), "HAL format %ll"))
-                "engines/kk/audio.primary.fmt64.so" else "engines/kk/audio.primary.aosp.so"
+            val audioHal = if (kernel.wideAudioFormat && contains(File(root, "system/lib/libaudioflinger.so"), "HAL format %ll") ||
+                (engine == Engine.N64 && img.api == 23)) "engines/kk/audio.primary.fmt64.so" else "engines/kk/audio.primary.aosp.so"
             // a kernel may bring its own build of the 32-bit camera HAL (7.1: a newer module API for Camera.openLegacy)
             val cameraHal = kernel.assets.reversed().map { "$it/system#lib#hw#camera.default.so" }
                 .firstOrNull { a -> runCatching { check(EngineAssets.exists(ctx, a)) }.isSuccess } ?: "engines/common/camera.default.so"
