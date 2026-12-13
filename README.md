@@ -1,9 +1,13 @@
 # mawine-ae
 
+[![Telegram](https://img.shields.io/badge/Telegram-@mawineae-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/mawineae)
+
 Эмулятор старых Android-прошивок для современного телефона: стоковые TouchWiz, MIUI,
 HTC Sense и AOSP запускаются прямо на устройстве, без root и без ПК. Форк
 [AEmulator](https://github.com/uxazu/AEmulator) (GPL-3.0) с собственными исправлениями
 и брендингом.
+
+Новости, проверенные прошивки и помощь — в Telegram: **[@mawineae](https://t.me/mawineae)**.
 
 Пакет называется `dev.retrodroid` (историческое имя), чтобы существующие образы и данные
 не потерялись при переименовании. Ставится рядом с оригинальным AEmulator.
@@ -12,11 +16,14 @@ HTC Sense и AOSP запускаются прямо на устройстве, �
 
 - **Samsung GT-I9500, TouchWiz 5.0.1** — загрузка до локскрина и рабочего стола,
   рабочий Samsung-лончер, Settings, клавиатура, установка APK.
+- **Google Nexus 5X, AOSP 6.0.1 (64-бит, N64)** — загрузка до рабочего стола, **звук работает**
+  (нужен GPU off; камера пока нет).
 - **Nexus 4, AOSP 4.4.4** — рабочий стол и приложения.
-- **Xiaomi Redmi 1S, MIUI 8 (4.4.2)** — доходит до мастера настройки.
-- **Samsung GT-I9100, TouchWiz 2.3.3** — грузится, остаётся нестабильность binder.
+- **Xiaomi Redmi 1S, MIUI 8 (4.4.2)** — работает полностью.
+- **Samsung GT-I9100, TouchWiz 2.3.3** — грузится, но нестабилен binder, часть окон белая, без звука.
 
-В разработке: Samsung SM-G900F 6.0.1 (упирается в binder для 6.0 в старом движке).
+32-битная Samsung 6.0.1 (SM-G900F) упирается в binder 6.0 старого движка — путь для 6.0
+теперь через 64-битные прошивки (N64), см. Nexus 5X.
 Полная таблица проверенных прошивок и настроек: [docs/firmware.md](docs/firmware.md).
 
 ## Скачать
