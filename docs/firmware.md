@@ -18,7 +18,7 @@
 | Samsung GT-I9500 (I9500XXUHOD4) | 5.0.1 | TouchWiz | KK | GPU off, RAM 2048, звук off | ✅ | локскрин, рабочий стол, дровер, Settings, клавиатура. Нужны: `consumerir` off, заглушка `nfc`, Simple Keyboard вместо SamsungIME, «Звук» off (иначе AudioFlinger вешает загрузку) |
 | Xiaomi Redmi 1S (HM2014011) | 4.4.2 | MIUI V8 | KK | GPU off, RAM 1024 | ✅ | прошивка полностью работает (проверено до рабочего стола); образ удалён для места, прошивка протестирована |
 | Samsung GT-I9100 (I9100XEKE1) | 2.3.3 | TouchWiz | legacy (2.x) | GPU on, RAM 1024 | 🟡 | грузится до TouchWiz, но binder нестабилен: часть приложений падает или показывает белый экран (legacy GL), звука нет; Settings открывается через меню |
-| Google Nexus 5X (bullhead, MTC20F) | 6.0.1 | AOSP | N64 | по умолчанию | ✅ | загрузился с первого раза до рабочего стола; mediaserver один раз падал (134) и перезапустился; звук/камера не проверялись |
+| Google Nexus 5X (bullhead, MTC20F) | 6.0.1 | AOSP | N64 | GPU off, звук on | ✅ | загружается с первого раза до рабочего стола; **звук работает** (32-битный HAL fmt64 для mediaserver); с GPU on чёрный экран, с GPU off картинка есть, но менее плавно; камера не работает |
 | Samsung SM-G900F (G900FXXS1CQD1) | 6.0.1 | TouchWiz | KK (32-бит) | GPU on | ❌ | импорт уже с `boot.img`; system_server стартует, но `mediaserver` падает в binder 6.0, `AudioService` висит в `muteMicrophone`. Нужен N64-движок (64-битная прошивка) или новый binderd |
 
 ## Ориентир по апстриму AEmulator
