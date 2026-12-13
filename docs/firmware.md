@@ -16,8 +16,9 @@
 |---|---|---|---|---|---|---|
 | Google Nexus 4 (occam, KTU84P) | 4.4.4 | AOSP | KK | GPU off, RAM авто | ✅ | рабочий стол и приложения; звук/камера не проверялись |
 | Samsung GT-I9500 (I9500XXUHOD4) | 5.0.1 | TouchWiz | KK | GPU off, RAM 2048, звук off | ✅ | локскрин, рабочий стол, дровер, Settings, клавиатура. Нужны: `consumerir` off, заглушка `nfc`, Simple Keyboard вместо SamsungIME, «Звук» off (иначе AudioFlinger вешает загрузку) |
-| Xiaomi Redmi 1S (HM2014011) | 4.4.2 | MIUI V8 | KK | GPU off, RAM 1024 | ✅ | доходит до мастера настройки; звук/камера не проверялись. Образ позже удалён для места, прошивка протестирована |
-| Samsung GT-I9100 (I9100XEKE1) | 2.3.3 | TouchWiz | legacy (2.x) | GPU on, RAM 1024 | 🟡 | грузится до TouchWiz, но нестабилен binder («Package manager has died») |
+| Xiaomi Redmi 1S (HM2014011) | 4.4.2 | MIUI V8 | KK | GPU off, RAM 1024 | ✅ | прошивка полностью работает (проверено до рабочего стола); образ удалён для места, прошивка протестирована |
+| Samsung GT-I9100 (I9100XEKE1) | 2.3.3 | TouchWiz | legacy (2.x) | GPU on, RAM 1024 | 🟡 | грузится до TouchWiz, но binder нестабилен: часть приложений падает или показывает белый экран (legacy GL), звука нет; Settings открывается через меню |
+| Google Nexus 5X (bullhead, MTC20F) | 6.0.1 | AOSP | N64 | по умолчанию | ✅ | загрузился с первого раза до рабочего стола; mediaserver один раз падал (134) и перезапустился; звук/камера не проверялись |
 | Samsung SM-G900F (G900FXXS1CQD1) | 6.0.1 | TouchWiz | KK (32-бит) | GPU on | ❌ | импорт уже с `boot.img`; system_server стартует, но `mediaserver` падает в binder 6.0, `AudioService` висит в `muteMicrophone`. Нужен N64-движок (64-битная прошивка) или новый binderd |
 
 ## Ориентир по апстриму AEmulator
@@ -36,7 +37,7 @@
 
 ## Что ещё можно попробовать
 
-- 64-битные 5.0–7 (N64-движок): Nexus 5X, Galaxy S6/S7, HTC One M9, Sony Z5, LG G4 — не тестировались.
+- 64-битные 5.0–7 (N64-движок): Nexus 5X — ✅ проверен (6.0.1); Galaxy S6/S7, HTC One M9, Sony Z5, LG G4 — не тестировались.
 - GSI/AOSP 8–17 — движок поддерживает API до 37, но у нас нет проверок.
 - HTC/Sony/LG 6.0 обычно капризнее Samsung: свои службы, HAL и форматы прошивок (KDZ/FTF/RUU).
 
