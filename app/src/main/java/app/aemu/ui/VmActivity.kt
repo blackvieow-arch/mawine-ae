@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.InstallMobile
@@ -73,6 +74,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.displayCutoutPadding
@@ -368,7 +371,7 @@ class VmActivity : ComponentActivity() {
         }
     }
 
-    private enum class Dlg { NONE, SMS, CALL, BATTERY, ADB, DEVICE }
+    private enum class Dlg { NONE, SMS, CALL, BATTERY, SCRIPTS, ADB, DEVICE }
 
     // position of the floating menu button, kept across launches
     private val uiPrefs by lazy { getSharedPreferences("vm_ui", MODE_PRIVATE) }
@@ -611,6 +614,144 @@ class VmActivity : ComponentActivity() {
             dismissButton = { OutlinedButton(onClick = onDone) { Text(stringResource(R.string.close)) } })
     }
 
+    // ---------------------------------------------------------------- scripts
+
+    private data class VmScript(
+        val type: String = "call",
+        val number: String = "+10000000000",
+        val text: String = "Hello from mawine-ae",
+        val repeat: Int = 1,
+        val intervalSec: Int = 5,
+        val fromLevel: Int = 100,
+        val toLevel: Int = 5,
+        val durationSec: Int = 60,
+    )
+
+    private fun scriptsFile() = java.io.File(vm.paths.bin, "scripts.json")
+
+    private fun loadScripts(): MutableList<VmScript> = runCatching {
+        val a = org.json.JSONArray(scriptsFile().readText())
+        MutableList(a.length()) { i ->
+            val o = a.getJSONObject(i)
+            VmScript(o.optString("type", "call"), o.optString("number", "+10000000000"),
+                o.optString("text", "Hello from mawine-ae"), o.optInt("repeat", 1), o.optInt("intervalSec", 5),
+                o.optInt("fromLevel", 100), o.optInt("toLevel", 5), o.optInt("durationSec", 60))
+        }
+    }.getOrDefault(mutableListOf())
+
+    private fun saveScripts(list: List<VmScript>) {
+        val a = org.json.JSONArray()
+        list.forEach { s -> a.put(org.json.JSONObject().put("type", s.type).put("number", s.number).put("text", s.text)
+            .put("repeat", s.repeat).put("intervalSec", s.intervalSec).put("fromLevel", s.fromLevel)
+            .put("toLevel", s.toLevel).put("durationSec", s.durationSec)) }
+        runCatching { scriptsFile().parentFile?.mkdirs(); scriptsFile().writeText(a.toString()) }
+    }
+
+    @Volatile private var scriptStop = false
+    private var scriptThread: Thread? = null
+
+    private fun stopScripts() { scriptStop = true; scriptThread?.interrupt(); scriptThread = null }
+
+    /** Runs a scenario in the guest: repeated calls/SMS, or a gradual battery drain. */
+    private fun runScript(s: VmScript) {
+        stopScripts(); scriptStop = false
+        scriptThread = thread(name = "script") {
+            if (s.type == "battery") {
+                val steps = s.durationSec.coerceIn(1, 3600)
+                for (i in 0..steps) {
+                    if (scriptStop) return@thread
+                    val lvl = s.fromLevel + (s.toLevel - s.fromLevel) * i / steps
+                    guestAsync("echo $lvl > /sys/class/power_supply/battery/capacity 2>/dev/null; " +
+                        "dumpsys battery set level $lvl 2>/dev/null")
+                    if (i < steps) runCatching { Thread.sleep(1000L) }
+                }
+                return@thread
+            }
+            val n = s.repeat.coerceIn(1, 100)
+            for (i in 0 until n) {
+                if (scriptStop) return@thread
+                if (s.type == "call") vm.ril.ring(s.number) else sendSms(s.number, s.text)
+                if (i < n - 1) runCatching { Thread.sleep(s.intervalSec.coerceIn(1, 3600) * 1000L) }
+            }
+        }
+    }
+
+    @Composable
+    private fun ScriptsDialog(onDone: () -> Unit) {
+        var list by remember { mutableStateOf(loadScripts()) }
+        var adding by remember { mutableStateOf(false) }
+        var type by remember { mutableStateOf("call") }
+        var number by remember { mutableStateOf("+10000000000") }
+        var text by remember { mutableStateOf("Hello from mawine-ae") }
+        var repeatStr by remember { mutableStateOf("5") }
+        var intervalStr by remember { mutableStateOf("10") }
+        var fromStr by remember { mutableStateOf("100") }
+        var toStr by remember { mutableStateOf("5") }
+        var durStr by remember { mutableStateOf("60") }
+        AlertDialog(onDismissRequest = onDone,
+            title = { Text(stringResource(R.string.m_scripts)) },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    list.forEachIndexed { i, s ->
+                        val label = when (s.type) {
+                            "call" -> "${getString(R.string.m_script_call)} ×${s.repeat}"
+                            "sms" -> "${getString(R.string.m_script_sms)} ×${s.repeat}"
+                            else -> "${getString(R.string.m_script_battery)} ${s.fromLevel}→${s.toLevel}%"
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(label, Modifier.weight(1f))
+                            TextButton(onClick = { runScript(s) }) { Text(stringResource(R.string.m_script_run)) }
+                            TextButton(onClick = {
+                                list = list.toMutableList().also { it.removeAt(i) }; saveScripts(list)
+                            }) { Text(stringResource(R.string.m_script_delete)) }
+                        }
+                    }
+                    if (!adding) {
+                        TextButton(onClick = { adding = true }) { Text(stringResource(R.string.m_script_add)) }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("call" to R.string.m_script_call, "sms" to R.string.m_script_sms,
+                                "battery" to R.string.m_script_battery).forEach { (t, r) ->
+                                androidx.compose.material3.FilterChip(selected = type == t, onClick = { type = t },
+                                    label = { Text(stringResource(r)) })
+                            }
+                        }
+                        if (type == "battery") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(fromStr, { fromStr = it.filter(Char::isDigit).take(3) },
+                                    label = { Text(stringResource(R.string.m_script_from)) }, modifier = Modifier.weight(1f))
+                                OutlinedTextField(toStr, { toStr = it.filter(Char::isDigit).take(3) },
+                                    label = { Text(stringResource(R.string.m_script_to)) }, modifier = Modifier.weight(1f))
+                                OutlinedTextField(durStr, { durStr = it.filter(Char::isDigit).take(4) },
+                                    label = { Text(stringResource(R.string.m_script_duration)) }, modifier = Modifier.weight(1f))
+                            }
+                        } else {
+                            OutlinedTextField(number, { number = it }, label = { Text(stringResource(R.string.m_sms_from)) }, singleLine = true)
+                            if (type == "sms") OutlinedTextField(text, { text = it }, label = { Text(stringResource(R.string.m_sms_body)) })
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(repeatStr, { repeatStr = it.filter(Char::isDigit).take(3) },
+                                    label = { Text(stringResource(R.string.m_script_repeat)) }, modifier = Modifier.weight(1f))
+                                OutlinedTextField(intervalStr, { intervalStr = it.filter(Char::isDigit).take(4) },
+                                    label = { Text(stringResource(R.string.m_script_interval)) }, modifier = Modifier.weight(1f))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = {
+                                val s = VmScript(type, number, text, repeatStr.toIntOrNull() ?: 1,
+                                    intervalStr.toIntOrNull() ?: 5, fromStr.toIntOrNull() ?: 100,
+                                    toStr.toIntOrNull() ?: 5, durStr.toIntOrNull() ?: 60)
+                                list = (list + s).toMutableList(); saveScripts(list); adding = false
+                            }) { Text(stringResource(R.string.m_script_save)) }
+                            OutlinedButton(onClick = { adding = false }) { Text(stringResource(R.string.close)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = onDone) { Text(stringResource(R.string.close)) } },
+            dismissButton = { OutlinedButton(onClick = { stopScripts(); onDone() }) { Text(stringResource(R.string.m_script_stop)) } })
+    }
+
     @Composable
     private fun BatteryDialog(onDone: () -> Unit) {
         var level by remember { mutableStateOf(80f) }
@@ -781,6 +922,8 @@ class VmActivity : ComponentActivity() {
                             enabled = running, onClick = { menu = false; dialog = Dlg.CALL })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_battery)) }, leadingIcon = { Icon(Icons.Rounded.BatteryStd, null) },
                             enabled = running, onClick = { menu = false; dialog = Dlg.BATTERY })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.m_scripts)) }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                            enabled = running, onClick = { menu = false; dialog = Dlg.SCRIPTS })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_install_apk)) }, leadingIcon = { Icon(Icons.Rounded.InstallMobile, null) },
                             enabled = running, onClick = { menu = false; pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_device)) }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
@@ -816,6 +959,7 @@ class VmActivity : ComponentActivity() {
                 Dlg.SMS -> SmsDialog { dialog = Dlg.NONE }
                 Dlg.CALL -> CallDialog { dialog = Dlg.NONE }
                 Dlg.BATTERY -> BatteryDialog { dialog = Dlg.NONE }
+                Dlg.SCRIPTS -> ScriptsDialog { dialog = Dlg.NONE }
                 Dlg.ADB -> AdbDialog { dialog = Dlg.NONE }
                 Dlg.DEVICE -> DeviceDialog { dialog = Dlg.NONE }
                 Dlg.NONE -> {}
