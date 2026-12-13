@@ -248,7 +248,7 @@ class Importer(
                     zip.getInputStream(e).use { writeFile(n, it, e.unixMode.takeIf { m -> m != 0 }) }
                     gotSystem = true
                 }
-                base.equals("boot.img", true) -> zip.getInputStream(e).use { takeBoot(it.readBytes()) }
+                base.equals("boot.img", true) || base.matches(Regex("(?i)(boot|kernel)(_[a-z0-9]+)?\\.img")) -> zip.getInputStream(e).use { takeBoot(it.readBytes()) }
                 base.equals("recovery.img", true) && e.size < 64_000_000 -> zip.getInputStream(e).use { recovery = it.readBytes() }
                 base.matches(SYSTEM_IMAGE) ->
                     withEntrySource(zip, e) { importImage(it, "system") }
@@ -256,7 +256,7 @@ class Importer(
                 // Sony .ftf: system.sin is the system partition, kernel.sin the kernel with the ramdisk
                 base.matches(Regex("(?i)(system|kernel|boot)\\.sin")) && !(gotSystem && base.startsWith("system", true)) ->
                     zip.getInputStream(e).use { importSin(it, base) }
-                base.matches(Regex("(?i)vendor(\\.ext4)?\\.img")) ->
+                base.matches(Regex("(?i)vendor(_[a-z0-9]+)?(\\.ext4)?\\.img")) ->
                     withEntrySource(zip, e) { runCatching { importImage(if (SparseSource.probe(it)) SparseSource(listOf(it)) else it, "vendor") } }
                 base.lowercase().endsWith(".zip") && (base.startsWith("image-") || depth == 0 && e.size > 50_000_000) -> {
                     handleNestedZip(spillEntry(zip, e), base, depth)
