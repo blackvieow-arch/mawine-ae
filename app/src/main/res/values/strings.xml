@@ -123,6 +123,10 @@
     <string name="vs_bat_discharging">Discharging</string>
     <string name="vs_bat_not">Not charging</string>
     <string name="vs_bat_full">Full</string>
+    <string name="vs_sim">SIM card</string>
+    <string name="vs_sim_sub">Off: the guest sees "No SIM" (no calls, SMS or mobile data).</string>
+    <string name="vs_carrier_code">Operator MCCMNC</string>
+    <string name="vs_carrier_name">Operator name</string>
     <string name="vs_radio_title">Radio</string>
     <string name="vs_radio">Emulate radio module</string>
     <string name="vs_radio_sub">Telephony, IMEI and signal. Off: the firmware behaves like a Wi-Fi tablet</string>

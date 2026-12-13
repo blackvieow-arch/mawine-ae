@@ -508,6 +508,8 @@ class VmActivity : ComponentActivity() {
             if (!ok) { toast(getString(R.string.m_failed)); return@thread }
             val out = runCatching { vm.guestShell("pm install -r " + vm.img.sdcardPath.trimEnd('/') + "/aemu-install.apk", 300_000) }.getOrElse { it.toString() }
             runCatching { app.aemu.core.TreeFixer(this@VmActivity, vm.paths, vm.img, vm::log).seedOwners() }
+            // the copy in the shared folder was only for pm install; the user's own APK stays untouched
+            runCatching { java.io.File(dir, "aemu-install.apk").delete() }
             toast(out.trim().lines().lastOrNull { it.isNotBlank() }?.take(200) ?: getString(R.string.m_failed))
         }
     }

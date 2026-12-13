@@ -39,6 +39,12 @@ data class VmSettings(
     val legacyEngine: Boolean = false,
     /** guest RAM budget in MB, 0 = automatic */
     val ramMb: Int = 0,
+    /** SIM card present in the fake modem; off = "No SIM" (no calls/SMS/mobile network) */
+    val simPresent: Boolean = true,
+    /** operator as MCCMNC (e.g. 25001); blank = the first APN of the firmware */
+    val carrierCode: String = "",
+    /** operator name shown in the guest; blank = mawine-ae */
+    val carrierName: String = "",
     /** battery status written at boot: 0 = leave as is, 2 charging, 3 discharging, 4 not charging, 5 full */
     val batteryStatus: Int = 0,
     /** emulate the radio (RIL); off = tablet-like firmware without telephony */
@@ -56,7 +62,7 @@ data class VmSettings(
         .put("touchHz", touchHz).put("netProxy", netProxy).put("lowRam", lowRam)
         .put("showFrame", showFrame).put("showNavBar", showNavBar).put("navKeys", navKeys).put("navSize", navSize)
         .put("keepScreenOn", keepScreenOn).put("showLed", showLed).put("mtMode", mtMode).put("legacyEngine", legacyEngine)
-        .put("ramMb", ramMb).put("batteryStatus", batteryStatus).put("radio", radio).put("native32", native32).put("imei", imei).put("qemuArgs", qemuArgs)
+        .put("ramMb", ramMb).put("batteryStatus", batteryStatus).put("simPresent", simPresent).put("carrierCode", carrierCode).put("carrierName", carrierName).put("radio", radio).put("native32", native32).put("imei", imei).put("qemuArgs", qemuArgs)
 
     companion object {
         const val NAV_DEFAULT = "back,home,recents,menu"
@@ -99,6 +105,9 @@ data class VmSettings(
                 legacyEngine = o.optBoolean("legacyEngine", false),
                 ramMb = o.optInt("ramMb", 0),
                 batteryStatus = o.optInt("batteryStatus", 0),
+                simPresent = o.optBoolean("simPresent", true),
+                carrierCode = o.optString("carrierCode", ""),
+                carrierName = o.optString("carrierName", ""),
                 radio = o.optBoolean("radio", true),
                 native32 = o.optBoolean("native32", false),
                 imei = o.optString("imei", ""),

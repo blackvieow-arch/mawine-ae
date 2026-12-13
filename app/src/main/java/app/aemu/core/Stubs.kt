@@ -25,12 +25,19 @@ class RilStub(
     private val log: (String) -> Unit,
     private val imei: String = VmSettings.DEFAULT_IMEI,
     private val api: Int = 19,
+    private val simPresent: Boolean = true,
+    private val carrierCode: String = "",
+    private val carrierName: String = "",
 ) {
     @Volatile var answered = 0L
         private set
 
     private val server = UnixServer(paths.socket("rild"), "rild") { c -> serveOne(c) }
-    private val operator: Pair<String, String> by lazy { pickOperator() }   // mcc to mnc
+    private val operator: Pair<String, String> by lazy {
+        val code = carrierCode.filter(Char::isDigit)
+        if (code.length >= 5) code.take(3) to code.drop(3) else pickOperator()
+    }
+    private val operatorName: String get() = carrierName.trim().ifBlank { OPERATOR_NAME }
     /** Samsung's 4.3 RIL.java reads a call type (CallDetails) after isVoicePrivacy */
     private val samsung: Boolean by lazy {
         runCatching { File(paths.root, "system/build.prop").readText().lowercase().contains("ro.product.manufacturer=samsung") }
@@ -189,7 +196,7 @@ class RilStub(
             RIL_REQUEST_SIGNAL_STRENGTH -> 0 to ints(20, 99, -1, -1, -1, -1, -1, 99, -1, -1, -1, -1, -1)
             RIL_REQUEST_VOICE_REGISTRATION_STATE -> 0 to strs("1", "0001", "00000001", "3")
             RIL_REQUEST_DATA_REGISTRATION_STATE -> 0 to strs("1", "0001", "00000001", "3", "0", "1")
-            RIL_REQUEST_OPERATOR -> 0 to strs(OPERATOR_NAME, OPERATOR_NAME, mcc + mnc)
+            RIL_REQUEST_OPERATOR -> 0 to strs(operatorName, operatorName, mcc + mnc)
             RIL_REQUEST_SETUP_DATA_CALL -> 0 to dataCall(single = true)
             RIL_REQUEST_DATA_CALL_LIST -> 0 to dataCall(single = false)
             RIL_REQUEST_GET_IMEI -> 0 to str(imei)
@@ -262,6 +269,13 @@ class RilStub(
 
     private fun simStatus(): ByteArray {
         val b = ByteArrayOutputStream()
+        if (!simPresent) {
+            b.write(le(0)); b.write(le(-1))                   // card absent, PIN unknown
+            b.write(le(-1)); b.write(le(-1))                  // no GSM/UMTS, no CDMA application
+            if (api >= 16) b.write(le(-1))                    // no IMS application
+            b.write(le(0))                                    // no applications
+            return b.toByteArray()
+        }
         b.write(le(1)); b.write(le(0))                    // card present, universal PIN unknown
         b.write(le(0)); b.write(le(-1))                   // GSM/UMTS app 0, no CDMA app
         if (api >= 16) b.write(le(-1))                    // no IMS app (field added in 4.1)

@@ -185,6 +185,18 @@ fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                 TextButton(onClick = { s = s.copy(imei = VmSettings.randomImei()) }) { Text(stringResource(R.string.vs_random)) }
             }
+            if (s.radio) {
+                Toggle(stringResource(R.string.vs_sim), stringResource(R.string.vs_sim_sub), s.simPresent) { s = s.copy(simPresent = it) }
+                if (s.simPresent) {
+                    OutlinedTextField(value = s.carrierCode, onValueChange = { v -> s = s.copy(carrierCode = v.filter(Char::isDigit).take(6)) },
+                        label = { Text(stringResource(R.string.vs_carrier_code)) }, placeholder = { Text("25001") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                    OutlinedTextField(value = s.carrierName, onValueChange = { v -> s = s.copy(carrierName = v.take(32)) },
+                        label = { Text(stringResource(R.string.vs_carrier_name)) }, placeholder = { Text("mawine-ae") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                }
+            }
 
             Spacer(Modifier.height(8.dp))
             Text(stringResource(R.string.vs_advanced), style = MaterialTheme.typography.titleMedium)
