@@ -6,6 +6,9 @@
     <string name="vm_running">%1$s is running</string>
     <string name="vm_running_hint">Tap to return to the system screen</string>
     <string name="lib_subtitle">Classic Android firmware on a modern phone</string>
+    <string name="diag">Diagnostics</string>
+    <string name="diag_preparing">Collecting logs…</string>
+    <string name="diag_failed">Could not build the log archive</string>
     <string name="help">Supported files</string>
     <string name="add_firmware">Add firmware</string>
     <string name="settings">Settings</string>
