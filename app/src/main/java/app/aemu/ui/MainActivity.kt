@@ -1,5 +1,7 @@
 package app.aemu.ui
 
+import kotlin.concurrent.thread
+
 import android.Manifest
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -158,6 +160,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun shareDiagnosticsFrom(ctx: android.content.Context) {
+    android.widget.Toast.makeText(ctx, R.string.diag_preparing, android.widget.Toast.LENGTH_SHORT).show()
+    val act = ctx as? android.app.Activity
+    thread(name = "diagnostics") {
+        val f = runCatching { Diagnostics.export(ctx) }.getOrNull()
+        act?.runOnUiThread {
+            if (f == null) {
+                android.widget.Toast.makeText(ctx, R.string.diag_failed, android.widget.Toast.LENGTH_LONG).show()
+                return@runOnUiThread
+            }
+            runCatching {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.provider", f)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(Intent.createChooser(send, ctx.getString(R.string.diag)))
+            }.onFailure {
+                android.widget.Toast.makeText(ctx, R.string.diag_failed, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
 @Composable
 fun Library(model: LibraryModel) {
     val images by model.images.collectAsState()
@@ -210,37 +237,13 @@ fun Library(model: LibraryModel) {
         }
     }
 
-    private fun shareDiagnostics() {
-        android.widget.Toast.makeText(this, R.string.diag_preparing, android.widget.Toast.LENGTH_SHORT).show()
-        thread(name = "diagnostics") {
-            val f = runCatching { Diagnostics.export(this) }.getOrNull()
-            runOnUiThread {
-                if (f == null) {
-                    android.widget.Toast.makeText(this, R.string.diag_failed, android.widget.Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
-                runCatching {
-                    val uri = FileProvider.getUriForFile(this, "$packageName.provider", f)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/zip"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(Intent.createChooser(send, getString(R.string.diag)))
-                }.onFailure {
-                    android.widget.Toast.makeText(this, R.string.diag_failed, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 subtitle = { Text(stringResource(R.string.lib_subtitle)) },
-                actions = { IconButton(onClick = { shareDiagnostics() }) { Icon(Icons.Rounded.BugReport, stringResource(R.string.diag)) }
+                actions = { IconButton(onClick = { shareDiagnosticsFrom(ctx) }) { Icon(Icons.Rounded.BugReport, stringResource(R.string.diag)) }
                     IconButton(onClick = { help = true }) { Icon(Icons.Rounded.Info, stringResource(R.string.help)) }
                     IconButton(onClick = { ctx.startActivity(Intent(ctx, AppSettingsActivity::class.java)) }) { Icon(Icons.Rounded.Settings, stringResource(R.string.settings)) } },
                 scrollBehavior = scroll,
