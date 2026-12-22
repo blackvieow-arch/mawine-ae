@@ -48,6 +48,16 @@ enum class Engine(
     );
 
     companion object {
+        /** SENSES translator (arm32) and its binderd: they speak the "SB" binder protocol, including binder 8.0. */
+        const val SENSES_QEMU = "libqemu_senses.so"
+        const val SENSES_BINDERD = "libsensesbinderd.so"
+
+        /**
+         * Android 6.0 (API 23) 32-bit: the old libbinderd_kk.so cannot parse binder 8.0 transactions
+         * (system_server hangs on IServiceManager), so that release uses the SENSES translator + binderd.
+         */
+        fun usesSenses(img: GuestImage): Boolean = img.engine == KK && img.api == 23
+
         /**
          * KK — универсальный: GL-мост в приложении (быстрее) и полный GLES 1/2/3, работает и с 2.3.
          * GB остаётся запасным (выбирается в настройках образа).

@@ -241,9 +241,14 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         runCatching { logFile.writeText("") }
         log("image \"${img.name}\": ${img.displayVersion}, ${img.skin}, engine ${engine.title}")
         if (!File(paths.root, "system/framework").isDirectory) error("firmware tree missing")
-        val qemu = paths.nativeBin(if (engine == Engine.N64) kernel.runner else engine.qemu)
+        val qemu = paths.nativeBin(when {
+            engine == Engine.N64 -> kernel.runner
+            Engine.usesSenses(img) -> Engine.SENSES_QEMU
+            else -> engine.qemu
+        })
         if (!qemu.canExecute()) error("translator ${qemu.name} is not executable")
         if (engine == Engine.N64) log("· kernel ${kernel.tag} (${kernel.runner})")
+        if (Engine.usesSenses(img)) log("· translator SENSES (arm32, binder 8.0)")
         // the guest's SwiftShader (legacy, reads SwiftShader.ini from the process's directory, this one) finds one core
         // on Android and draws every frame in a single thread: MIUI 8 at 1080×1920 flipped pages at 19 fps, 59 with 8.
         // Every N64 kernel ships that build (n64-gl), and the guest's services and apps all run in this directory
@@ -683,7 +688,13 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
     private fun startBinder() {
         val sock = paths.binderSock.absolutePath
         when (engine) {
-            Engine.KK -> spawn("binderd", listOf(paths.nativeBin(engine.binderd).absolutePath, "-s", sock), emptyMap())
+            Engine.KK -> {
+                val senses = Engine.usesSenses(img)
+                val bin = paths.nativeBin(if (senses) Engine.SENSES_BINDERD else engine.binderd).absolutePath
+                val args = mutableListOf(bin, "-s", sock)
+                if (senses && File(paths.bin, "binder.verbose").exists()) args += "-v"
+                spawn("binderd", args, emptyMap())
+            }
             Engine.N64 -> {
                 val env = if (File(paths.bin, "binder.verbose").exists()) mapOf("AEMU_BINDER_VERBOSE" to "1") else emptyMap()
                 val bin = paths.nativeBin(kernel.binderd).absolutePath
@@ -1320,7 +1331,7 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
             val pid = d.name.toIntOrNull() ?: return@forEach
             if (pid == mine) return@forEach
             val cmd = runCatching { String(File(d, "cmdline").readBytes(), Charsets.ISO_8859_1).replace('\u0000', ' ') }.getOrNull() ?: return@forEach
-            val ours = cmd.contains("libaemu64") || cmd.contains("libbinderd64") || (cmd.contains("/images/") && (cmd.contains("libqemu") || cmd.contains("libbinderd") || cmd.contains("libdhdrun") || cmd.contains("libglserverd"))) ||
+            val ours = cmd.contains("libaemu64") || cmd.contains("libbinderd64") || cmd.contains("libsensesbinderd") || (cmd.contains("/images/") && (cmd.contains("libqemu") || cmd.contains("libbinderd") || cmd.contains("libdhdrun") || cmd.contains("libglserverd"))) ||
                 cmd.startsWith("${ctx.packageName}:binder") || cmd.startsWith("${ctx.packageName}:gl")
             if (ours) { runCatching { AProcess.sendSignal(pid, 9) }; n++ }
         }

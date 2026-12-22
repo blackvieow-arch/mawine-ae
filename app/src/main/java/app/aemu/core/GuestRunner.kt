@@ -32,7 +32,11 @@ class GuestRunner(
 
     val engine: Engine get() = img.engine
     val kernel: Kernel64 get() = Kernel64.forApi(img.api)
-    val qemu: File get() = paths.nativeBin(if (engine == Engine.N64) kernel.runner else engine.qemu)
+    val qemu: File get() = paths.nativeBin(when {
+        engine == Engine.N64 -> kernel.runner
+        Engine.usesSenses(img) -> Engine.SENSES_QEMU
+        else -> engine.qemu
+    })
     val runner: File get() = paths.nativeBin(engine.runner)
 
     fun cmdline(argv: List<String>, propsFile: File? = null): List<String> {
@@ -185,6 +189,23 @@ class GuestRunner(
         if (tbFlush > 0) e["DHD_TBFLUSH"] = tbFlush.toString()
         if (noSmc) e["DHD_NO_SMC"] = "1"
         if (noTcgOpt) e["DHD_NO_TCGOPT"] = "1"
+        // SENSES translator reads the GUEST_* names; the stand's own variables keep the DHD_* names.
+        if (Engine.usesSenses(img)) {
+            for ((d, g) in mapOf(
+                "DHD_FB_W" to "GUEST_FB_W", "DHD_FB_H" to "GUEST_FB_H",
+                "DHD_IN_W" to "GUEST_IN_W", "DHD_IN_H" to "GUEST_IN_H",
+                "DHD_FB_HZ" to "GUEST_FB_HZ", "DHD_OWNERS" to "GUEST_OWNERS",
+                "DHD_NET_LOG" to "GUEST_NET_LOG", "DHD_ASHMEM_LOG" to "GUEST_ASHMEM_LOG",
+                "DHD_BINDER_LOG" to "GUEST_BINDER_LOG", "DHD_CREDS" to "GUEST_CREDS",
+                "DHD_SDCARD" to "GUEST_SDCARD", "DHD_INPUT_ST" to "GUEST_INPUT_ST",
+                "DHD_BINDER_VERBOSE" to "GUEST_BINDER_VERBOSE", "DHD_DNS53" to "GUEST_DNS53",
+                "DHD_HTTP80" to "GUEST_HTTP80", "DHD_HTTPS443" to "GUEST_HTTPS443",
+                "DHD_NO_SMC" to "GUEST_NO_SMC", "DHD_NO_TCGOPT" to "GUEST_NO_TCGOPT",
+                "DHD_TBFLUSH" to "GUEST_TBFLUSH", "DHD_GL" to "GUEST_GL"
+            )) e[d]?.let { e[g] = it }
+            e["DHD_BINDER"]?.let { e["GUEST_BINDER"] = it }
+            e["DHD_INPUT"]?.let { e["GUEST_INPUT"] = it }
+        }
         for (t in userTokens.filter(::isEnvToken)) e[t.substringBefore('=')] = t.substringAfter('=')
         e.putAll(extra)
         return e
