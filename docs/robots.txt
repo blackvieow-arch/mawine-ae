@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://blackvieow-arch.github.io/mawine-ae/sitemap.xml

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mawine-ae — эмулятор старых Android-прошивок на современном телефоне</title>
+<meta name="description" content="mawine-ae (mawine ae) — эмулятор Android для запуска старых стоковых прошивок: Samsung TouchWiz, Xiaomi MIUI, HTC Sense и AOSP прямо на современном смартфоне. Без root и без ПК. APK, открытый код GPL-3.0, пакет dev.retrodroid.">
+<meta name="keywords" content="mawine-ae, mawine ae, эмулятор андроид, старые прошивки, TouchWiz, MIUI, HTC Sense, AOSP, AEmulator, Android эмулятор, RetroDroid, dev.retrodroid">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://blackvieow-arch.github.io/mawine-ae/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mawine-ae">
+<meta property="og:title" content="mawine-ae — эмулятор старых Android-прошивок">
+<meta property="og:description" content="Запускает старые стоковые прошивки (TouchWiz, MIUI, HTC Sense, AOSP) на современном телефоне. Без root и без ПК.">
+<meta property="og:url" content="https://blackvieow-arch.github.io/mawine-ae/">
+<meta property="og:image" content="https://blackvieow-arch.github.io/mawine-ae/assets/logo-1024.png">
+<link rel="icon" href="assets/logo.png">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#e6edf3;--mut:#9da7b3;--acc:#3fb950;--acc2:#58a6ff}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+a{color:var(--acc2);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:900px;margin:0 auto;padding:0 20px}
+header{padding:48px 0 24px;text-align:center}
+.logo{width:96px;height:96px;border-radius:22px;box-shadow:0 8px 30px rgba(63,185,80,.25)}
+h1{font-size:2.2rem;margin:18px 0 6px;letter-spacing:.3px}
+.tag{color:var(--mut);font-size:1.12rem;max-width:640px;margin:0 auto}
+.btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:26px 0 6px}
+.btn{display:inline-block;padding:11px 20px;border-radius:12px;font-weight:600;border:1px solid var(--line);color:var(--fg);background:var(--card)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#08130a}
+section{margin:34px 0}
+h2{font-size:1.35rem;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h3{margin:0 0 6px;font-size:1rem}
+.card p{margin:0;color:var(--mut);font-size:.95rem}
+ul{padding-left:22px}li{margin:4px 0}
+code{background:#21262d;padding:1px 6px;border-radius:6px;font-size:.92em}
+footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-size:.9rem;padding:22px 0 40px;margin-top:36px}
+.badge{display:inline-block;font-size:.75rem;border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--mut);margin-bottom:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <img class="logo" src="assets/logo.png" alt="mawine-ae logo" width="96" height="96">
+  <h1>mawine-ae</h1>
+  <p class="tag">Эмулятор старых Android-прошивок для современного телефона: стоковые <b>TouchWiz</b>, <b>MIUI</b>, <b>HTC Sense</b> и <b>AOSP</b> запускаются прямо на устройстве — без root и без ПК.</p>
+  <div class="btns">
+    <a class="btn primary" href="https://github.com/blackvieow-arch/mawine-ae/releases/latest">Скачать APK</a>
+    <a class="btn" href="https://github.com/blackvieow-arch/mawine-ae">GitHub</a>
+    <a class="btn" href="https://t.me/mawineae">Telegram @mawineae</a>
+  </div>
+</header>
+
+<section>
+  <h2>Что это</h2>
+  <p><b>mawine-ae</b> (mawine ae) — форк <a href="https://github.com/uxazu/AEmulator">AEmulator</a> (GPL-3.0) с собственными исправлениями и брендированием. Пакет сохраняет историческое имя <code>dev.retrodroid</code>, поэтому уже существующие образы и данные не теряются; приложение ставится рядом с оригиналом.</p>
+</section>
+
+<section>
+  <h2>Что уже работает</h2>
+  <div class="grid">
+    <div class="card"><h3>Samsung GT-I9500 · TouchWiz 5.0.1</h3><p>Загрузка до локскрина и рабочего стола, Samsung-лончер, Settings, клавиатура, установка APK.</p></div>
+    <div class="card"><h3>Google Nexus 5X · AOSP 6.0.1 (N64)</h3><p>64-битная прошивка: рабочий стол, звук работает; камера пока нет (GPU off).</p></div>
+    <div class="card"><h3>Nexus 4 · AOSP 4.4.4</h3><p>Рабочий стол и приложения.</p></div>
+    <div class="card"><h3>Xiaomi Redmi 1S · MIUI 8 (4.4.2)</h3><p>Работает полностью.</p></div>
+    <div class="card"><h3>Samsung GT-I9100 · TouchWiz 2.3.3</h3><p>Грузится; binder нестабилен, часть окон белая, без звука.</p></div>
+    <div class="card"><h3>Другие прошивки</h3><p>Таблица проверенных прошивок и настроек — в <a href="https://github.com/blackvieow-arch/mawine-ae/blob/main/docs/firmware.md">docs/firmware.md</a>.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Как начать</h2>
+  <ul>
+    <li>Скачай APK из <a href="https://github.com/blackvieow-arch/mawine-ae/releases/latest">Releases</a> и установи на телефон (Android 8.0+, arm64).</li>
+    <li>Скачай прошивку (ZIP/TAR/system.img) и импортируй её в приложении.</li>
+    <li>Нажми «Запустить». Первая загрузка дольше — система оптимизирует приложения.</li>
+    <li>Новости, проверенные прошивки и помощь — в Telegram <a href="https://t.me/mawineae">@mawineae</a>.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Чем отличается</h2>
+  <ul>
+    <li><code>consumerir</code> отключается на Android 5.0/6.0 — иначе Samsung system_server падает на «FEATURE_CONSUMER_IR present».</li>
+    <li>Распаковка <code>*.odex.xz</code> и ссылки в <code>data/dalvik-cache/arm</code> для Samsung 5.x.</li>
+    <li>Гостевая служба <code>nfc</code>, заглушки AT-демультиплексора и аудиослужб для Samsung 6.0.</li>
+    <li>Автоустановка Simple Keyboard после первой загрузки, LMK по объёму RAM, пробуждение экрана, подробные логи.</li>
+  </ul>
+</section>
+
+<footer>
+  <div class="badge">GPL-3.0 · пакет dev.retrodroid</div><br>
+  mawine-ae — форк AEmulator · <a href="https://github.com/blackvieow-arch/mawine-ae">исходники</a> · <a href="https://t.me/mawineae">Telegram</a>
+</footer>
+</div>
+</body>
+</html>
