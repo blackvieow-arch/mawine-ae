@@ -622,7 +622,7 @@ class VmActivity : ComponentActivity() {
         val number: String = "+10000000000",
         val text: String = "Hello from mawine-ae",
         val repeat: Int = 1,
-        val intervalSec: Int = 5,
+        val intervalMs: Int = 5000,
         val fromLevel: Int = 100,
         val toLevel: Int = 5,
         val durationSec: Int = 60,
@@ -634,8 +634,9 @@ class VmActivity : ComponentActivity() {
         val a = org.json.JSONArray(scriptsFile().readText())
         MutableList(a.length()) { i ->
             val o = a.getJSONObject(i)
+            val iv = if (o.has("intervalMs")) o.optInt("intervalMs", 5000) else o.optInt("intervalSec", 5) * 1000
             VmScript(o.optString("type", "call"), o.optString("number", "+10000000000"),
-                o.optString("text", "Hello from mawine-ae"), o.optInt("repeat", 1), o.optInt("intervalSec", 5),
+                o.optString("text", "Hello from mawine-ae"), o.optInt("repeat", 1), iv,
                 o.optInt("fromLevel", 100), o.optInt("toLevel", 5), o.optInt("durationSec", 60))
         }
     }.getOrDefault(mutableListOf())
@@ -643,7 +644,7 @@ class VmActivity : ComponentActivity() {
     private fun saveScripts(list: List<VmScript>) {
         val a = org.json.JSONArray()
         list.forEach { s -> a.put(org.json.JSONObject().put("type", s.type).put("number", s.number).put("text", s.text)
-            .put("repeat", s.repeat).put("intervalSec", s.intervalSec).put("fromLevel", s.fromLevel)
+            .put("repeat", s.repeat).put("intervalMs", s.intervalMs).put("fromLevel", s.fromLevel)
             .put("toLevel", s.toLevel).put("durationSec", s.durationSec)) }
         runCatching { scriptsFile().parentFile?.mkdirs(); scriptsFile().writeText(a.toString()) }
     }
@@ -672,7 +673,7 @@ class VmActivity : ComponentActivity() {
             for (i in 0 until n) {
                 if (scriptStop) return@thread
                 if (s.type == "call") vm.ril.ring(s.number) else sendSms(s.number, s.text)
-                if (i < n - 1) runCatching { Thread.sleep(s.intervalSec.coerceIn(1, 3600) * 1000L) }
+                if (i < n - 1) runCatching { Thread.sleep(s.intervalMs.coerceIn(50, 3_600_000).toLong()) }
             }
         }
     }
@@ -733,14 +734,18 @@ class VmActivity : ComponentActivity() {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedTextField(repeatStr, { repeatStr = it.filter(Char::isDigit).take(3) },
                                     label = { Text(stringResource(R.string.m_script_repeat)) }, modifier = Modifier.weight(1f))
-                                OutlinedTextField(intervalStr, { intervalStr = it.filter(Char::isDigit).take(4) },
-                                    label = { Text(stringResource(R.string.m_script_interval)) }, modifier = Modifier.weight(1f))
+                                OutlinedTextField(intervalStr, {
+                                    intervalStr = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(7)
+                                }, label = { Text(stringResource(R.string.m_script_interval)) }, singleLine = true,
+                                    modifier = Modifier.weight(1f))
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(onClick = {
+                                val ivMs = (((intervalStr.replace(',', '.').toDoubleOrNull() ?: 5.0) * 1000)
+                                    .toInt().coerceIn(50, 3_600_000))
                                 val s = VmScript(type, number, text, repeatStr.toIntOrNull() ?: 1,
-                                    intervalStr.toIntOrNull() ?: 5, fromStr.toIntOrNull() ?: 100,
+                                    ivMs, fromStr.toIntOrNull() ?: 100,
                                     toStr.toIntOrNull() ?: 5, durStr.toIntOrNull() ?: 60)
                                 list = (list + s).toMutableList(); saveScripts(list); adding = false
                             }) { Text(stringResource(R.string.m_script_save)) }
