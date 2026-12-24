@@ -65,6 +65,8 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         InitPlan.plan(InitPlan.parse(rcFiles, props), img.api, root).takeIf { p -> p.any { it.name == "zygote" } }
     }.getOrNull() ?: img.services.ifEmpty { InitPlan.fallback(img, paths.root) }
     private var zygoteRestarts = 0
+    /** Samsung 2.3–5.x: zygote сам убивает себя на медленном preload (TOPrldRstrtZgt), это не OOM — просто перезапускаем */
+    private var preloadRestarts = 0
         private set
     @Volatile var failure: String? = null
         private set
@@ -526,7 +528,7 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         bootAt = System.currentTimeMillis()
         bootDoneAt = 0
         screenUpAt = 0
-        everBooted = false; zygoteRestarts = 0; zygoteCrashes.clear()
+        everBooted = false; zygoteRestarts = 0; preloadRestarts = 0; zygoteCrashes.clear()
         setState(State.BOOTING)
 
         // 4. binder
@@ -1138,6 +1140,17 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
                     val code = runCatching { p.exitValue() }.getOrDefault(-1)
                     if (name == "zygote" || name == "zygote_secondary") {
                         if (state != State.FAILED && bootDoneAt == 0L && !(everBooted && zygoteRestarts < 6)) {
+                            // Samsung TouchWiz (2.3–5.x): при медленном preload (загруженный/слабый хост) ZygoteInit
+                            // сам шлёт себе SIGKILL с маркером !@TOPrldRstrtZgt — init должен поднять его заново.
+                            // Это не OOM: перезапускаем zygote вместо FAILED (цикл ограничен).
+                            if (code == 137 && preloadRestarts < 4 && guestLogHas("TOPrldRstrtZgt")) {
+                                preloadRestarts++
+                                log("↻ $name перезапущен гостем на preload (TOPrldRstrtZgt), перезапускаю систему ($preloadRestarts/4)")
+                                synchronized(procs) { procs.remove(name) }
+                                killZygoteChildren()
+                                restartZygote()
+                                continue
+                            }
                             failure = "$name exited (code $code)" + if (code == 137) " — killed: the phone ran out of memory, or system_server died and took zygote with it (see the guest log)" else ""
                             if (code == 137 && guestLogHas("No original dex files found"))
                                 failure = "system_server cannot start: the precompiled code of the framework (system/framework/oat) is missing from this container — import the firmware again"

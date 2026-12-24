@@ -630,7 +630,7 @@ class TreeFixer(
         // does not describe to its guest: the program reads the translator's own stack, cut to 32 bits, and ART
         // aborts ("stack variable above the stack end") in patchoat and in the 32-bit zygote. /proc/self/maps is the
         // same list, and that one qemu-arm answers itself; the name in the library is shortened to it.
-        if (kernel.taskMapsIsSelfMaps) {
+        if (kernel.taskMapsIsSelfMaps || engine == Engine.KK) {
             val libc = File(root, "system/lib/libc.so")
             if (libc.isFile) runCatching {
                 val d = libc.readBytes()
