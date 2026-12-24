@@ -1314,14 +1314,27 @@ class TreeFixer(
             val symOff = b.getLong(sh(symtab) + 0x18).toInt(); val symCount = (b.getLong(sh(symtab) + 0x20) / 24).toInt()
             val mapsOff = b.getLong(sh(maps) + 0x18).toInt(); val mapsSize = b.getLong(sh(maps) + 0x20)
             val obj = o.name.removeSuffix(".o").substringBefore('@')
+            // 17: the map definitions of the pinned objects are BTF variables (like those of *.bpf): the raw words of
+            // a definition are no longer type/key_size/value_size (a netd that read key and value as 0 aborted)
+            val btfNotes: Map<String, IntArray> = runCatching {
+                val btf = (0 until shnum).firstOrNull { str(shstr, b.getInt(sh(it))) == ".BTF" } ?: return@runCatching emptyMap()
+                val at = b.getLong(sh(btf) + 0x18).toInt(); val size = b.getLong(sh(btf) + 0x20).toInt()
+                val names = (0 until symCount).map { symOff + it * 24 }
+                    .filter { (b.getShort(it + 6).toInt() and 0xffff) == maps }
+                    .map { str(strtab, b.getInt(it)).removeSuffix("_def") }.toSet()
+                if (names.isEmpty()) return@runCatching emptyMap()
+                btfMapNotes(java.nio.ByteBuffer.wrap(b.array(), at, size).slice().order(java.nio.ByteOrder.LITTLE_ENDIAN), names)
+            }.getOrDefault(emptyMap())
             for (i in 0 until symCount) {
                 val s = symOff + i * 24
                 if ((b.getShort(s + 6).toInt() and 0xffff) != maps) continue
                 val name = str(strtab, b.getInt(s))
                 val at = b.getLong(s + 8)
                 if (name.isEmpty() || at + 12 > mapsSize) continue
+                val noted = btfNotes[name.removeSuffix("_def")]?.takeIf { it[0] != 0 }
                 val note = java.nio.ByteBuffer.allocate(12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                for (k in 0 until 3) note.putInt(b.getInt(mapsOff + at.toInt() + k * 4))
+                if (noted != null) for (k in 0 until 3) note.putInt(noted[k])
+                else for (k in 0 until 3) note.putInt(b.getInt(mapsOff + at.toInt() + k * 4))
                 var file = "map_${obj}_$name"
                 if (pinned) {       // struct bpf_map_def: 12 words, create_location[n], pin_location[n], name_idx
                     val size = b.getLong(s + 16)

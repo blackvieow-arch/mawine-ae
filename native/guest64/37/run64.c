@@ -1144,6 +1144,9 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
     }
     case NR_execve:
         return do_exec(P(0), (char *const *)a[1], (char *const *)a[2]);
+    case 281:                                   // execveat: 17's bionic execve enters it (the shell's children)
+        if ((int)a[0] == AT_FDCWD || (P(1) && P(1)[0] == '/')) return do_exec(P(1), (char *const *)a[2], (char *const *)a[3]);
+        return -ENOSYS;
     case NR_ioctl:
         if (((a[1] >> 8) & 0xff) == ASHMEM_MAGIC) return ashmem_ioctl((int)a[0], (u32)a[1], (u64)a[2]);
         if (((a[1] >> 8) & 0xff) == 'I' && is_ion_fd((int)a[0])) return ion_ioctl((u32)a[1], (u64)a[2]);
@@ -1633,6 +1636,7 @@ static void install_filter(void) {
     AT(L_NR); f[n++] = LD(0);
     for (u64 i = 0; i < sizeof trapped; i++) f[n++] = JEQ(trapped[i], L_TRAP, 0);
     f[n++] = JEQ(NR_renameat2, L_TRAP, 0);
+    f[n++] = JEQ(281 /* execveat */, L_TRAP, 0);
     f[n++] = JEQ(NR_statx, L_TRAP, 0);
     f[n++] = JEQ(280 /* bpf */, L_TRAP, 0);
     f[n++] = JEQ(261 /* prlimit64 */, L_TRAP, 0);
