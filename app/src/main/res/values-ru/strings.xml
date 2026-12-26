@@ -242,4 +242,8 @@
     <string name="m_vnc_started">VNC: %1$s, пароль %2$s</string>
     <string name="as_led">Световой индикатор</string>
     <string name="as_led_sub">Показывать светодиод телефона-гостя над экраном</string>
+    <string name="m_install_host_app">Установить приложение с телефона…</string>
+    <string name="m_host_apps_search">Поиск приложений</string>
+    <string name="m_host_apps_loading">Загрузка приложений…</string>
+    <string name="m_host_apps_empty">Нет приложений</string>
 </resources>

@@ -243,4 +243,8 @@
     <string name="m_vnc_started">VNC: %1$s, password %2$s</string>
     <string name="as_led">Notification light</string>
     <string name="as_led_sub">Show the guest phone’s LED above its screen</string>
+    <string name="m_install_host_app">Install app from phone…</string>
+    <string name="m_host_apps_search">Search apps</string>
+    <string name="m_host_apps_loading">Loading apps…</string>
+    <string name="m_host_apps_empty">No apps</string>
 </resources>

@@ -372,7 +372,7 @@ class VmActivity : ComponentActivity() {
         }
     }
 
-    private enum class Dlg { NONE, SMS, CALL, BATTERY, SCRIPTS, ADB, DEVICE }
+    private enum class Dlg { NONE, SMS, CALL, BATTERY, SCRIPTS, ADB, DEVICE, HOST_APPS }
 
     // position of the floating menu button, kept across launches
     private val uiPrefs by lazy { getSharedPreferences("vm_ui", MODE_PRIVATE) }
@@ -499,6 +499,101 @@ class VmActivity : ComponentActivity() {
         recorder = r; recOn.value = true
     }
 
+    // ---- install an app that is already installed on the host phone ----
+    private data class HostApp(val label: String, val pkg: String)
+
+    private fun launchableHostApps(): List<HostApp> = runCatching {
+        val pm = packageManager
+        val maxApi = vm.img.api
+        pm.getInstalledApplications(0).asSequence()
+            .filter { it.packageName != packageName && it.minSdkVersion <= maxApi && pm.getLaunchIntentForPackage(it.packageName) != null }
+            .map { HostApp(pm.getApplicationLabel(it).toString().ifBlank { it.packageName }, it.packageName) }
+            .distinctBy { it.pkg }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }.getOrDefault(emptyList())
+
+    @Composable
+    private fun HostAppsDialog(onDone: () -> Unit) {
+        var apps by remember { mutableStateOf<List<HostApp>?>(null) }
+        var query by remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            apps = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { launchableHostApps() }
+        }
+        AlertDialog(onDismissRequest = onDone,
+            title = { Text(stringResource(R.string.m_install_host_app)) },
+            text = {
+                Column {
+                    OutlinedTextField(query, { query = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.m_host_apps_search)) }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    val list = apps
+                    if (list == null) Text(stringResource(R.string.m_host_apps_loading)) else {
+                        val f = if (query.isBlank()) list else list.filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
+                        if (f.isEmpty()) Text(stringResource(R.string.m_host_apps_empty))
+                        else LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                            items(f, key = { it.pkg }) { app ->
+                                TextButton(onClick = { onDone(); installHostApp(app.pkg) }, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                                        Text(app.pkg, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDone) { Text(stringResource(R.string.close)) } })
+    }
+
+    /** Copy an installed host app's APK (and its split APKs) into the shared card folder and install it in the guest. */
+    private fun installHostApp(pkg: String) {
+        toast(getString(R.string.m_install_apk_start))
+        thread {
+            val dir = app.aemu.core.Sdcard.hostDir(vm.paths)
+            val ai = runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
+            if (dir == null || ai == null) { toast(getString(R.string.m_failed)); return@thread }
+            val srcs = (listOf(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList()))
+                .filter { it != null && java.io.File(it).isFile }.distinct()
+            if (srcs.isEmpty()) { toast(getString(R.string.m_failed)); return@thread }
+            val copies = ArrayList<Pair<String, java.io.File>>()
+            val names = HashSet<String>()
+            val okCopy = runCatching {
+                srcs.forEachIndexed { idx, src ->
+                    var n = java.io.File(src!!).name.ifBlank { "base.apk" }
+                    if (!n.lowercase().endsWith(".apk")) n += ".apk"
+                    if (!names.add(n)) { n = "aemu-$idx-$n"; names.add(n) }
+                    val dst = java.io.File(dir, n)
+                    java.io.File(src).inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+                    copies += n to dst
+                }
+            }.isSuccess
+            if (!okCopy) { copies.forEach { runCatching { it.second.delete() } }; toast(getString(R.string.m_failed)); return@thread }
+            val sd = "/sdcard"   // the engine maps /sdcard to the shared folder on every image
+            val out = runCatching {
+                if (copies.size == 1) vm.guestShell("pm install -r $sd/${copies[0].first}", 300_000)
+                else {
+                    val total = copies.sumOf { it.second.length() }
+                    val create = vm.guestShell("pm install-create -r -S $total", 60_000)
+                    val sid = Regex("\\[(\\d+)]").find(create)?.groupValues?.get(1)
+                    if (sid == null) create else {
+                        var ok = true
+                        for ((n, f) in copies) {
+                            val r = vm.guestShell("pm install-write -S ${f.length()} $sid $n $sd/$n", 180_000)
+                            if (!r.contains("Success", true)) { ok = false; break }
+                        }
+                        if (ok) vm.guestShell("pm install-commit $sid", 300_000)
+                        else { vm.guestShell("pm install-abandon $sid", 60_000); "Failure" }
+                    }
+                }
+            }.getOrElse { it.toString() }
+            runCatching { app.aemu.core.TreeFixer(this@VmActivity, vm.paths, vm.img, vm::log).seedOwners() }
+            copies.forEach { runCatching { it.second.delete() } }
+            toast(out.trim().lines().lastOrNull { it.isNotBlank() }?.take(200) ?: getString(R.string.m_failed))
+        }
+    }
+
     // APK picked on the host: copied into the shared card folder, then installed by the guest's package manager
     private val pickApk = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -510,7 +605,7 @@ class VmActivity : ComponentActivity() {
                 contentResolver.openInputStream(uri)!!.use { i -> java.io.File(dir, "aemu-install.apk").outputStream().use { o -> i.copyTo(o) } }
             }.isSuccess
             if (!ok) { toast(getString(R.string.m_failed)); return@thread }
-            val out = runCatching { vm.guestShell("pm install -r " + vm.img.sdcardPath.trimEnd('/') + "/aemu-install.apk", 300_000) }.getOrElse { it.toString() }
+            val out = runCatching { vm.guestShell("pm install -r /sdcard/aemu-install.apk", 300_000) }.getOrElse { it.toString() }
             runCatching { app.aemu.core.TreeFixer(this@VmActivity, vm.paths, vm.img, vm::log).seedOwners() }
             // the copy in the shared folder was only for pm install; the user's own APK stays untouched
             runCatching { java.io.File(dir, "aemu-install.apk").delete() }
@@ -932,6 +1027,8 @@ class VmActivity : ComponentActivity() {
                             enabled = running, onClick = { menu = false; dialog = Dlg.SCRIPTS })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_install_apk)) }, leadingIcon = { Icon(Icons.Rounded.InstallMobile, null) },
                             enabled = running, onClick = { menu = false; pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.m_install_host_app)) }, leadingIcon = { Icon(Icons.Rounded.InstallMobile, null) },
+                            enabled = running, onClick = { menu = false; dialog = Dlg.HOST_APPS })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_device)) }, leadingIcon = { Icon(Icons.Rounded.Tune, null) },
                             enabled = running, onClick = { menu = false; dialog = Dlg.DEVICE })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_adb)) }, leadingIcon = { Icon(Icons.Rounded.Lan, null) },
@@ -968,6 +1065,7 @@ class VmActivity : ComponentActivity() {
                 Dlg.SCRIPTS -> ScriptsDialog { dialog = Dlg.NONE }
                 Dlg.ADB -> AdbDialog { dialog = Dlg.NONE }
                 Dlg.DEVICE -> DeviceDialog { dialog = Dlg.NONE }
+                Dlg.HOST_APPS -> HostAppsDialog { dialog = Dlg.NONE }
                 Dlg.NONE -> {}
             }
 
