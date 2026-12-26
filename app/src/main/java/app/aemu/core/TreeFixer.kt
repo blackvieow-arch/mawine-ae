@@ -176,6 +176,7 @@ class TreeFixer(
         miuiSdkFiles()
         makeUserZeroLink()
         makeDevNodes()
+        binderFeatures()
         rootLinks()
         fixApex()
         bpfMapNotes()
@@ -1474,6 +1475,13 @@ class TreeFixer(
             return true
         }
         return false
+    }
+
+    /** 17: libbinder asks the kernel driver which features exist by reading files under /dev/binderfs/features. */
+    private fun binderFeatures() {
+        if (engine != Engine.N64 || img.api < 37) return
+        val f = File(root, "dev/binderfs/features/freeze_notification")
+        if (!f.isFile) { f.parentFile?.mkdirs(); f.writeText("1") }
     }
 
     private fun makeSysNodes() {

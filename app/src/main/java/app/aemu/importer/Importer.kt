@@ -253,6 +253,11 @@ class Importer(
                 base.matches(SYSTEM_IMAGE) ->
                     withEntrySource(zip, e) { importImage(it, "system") }
                 base.equals("payload.bin", true) -> withEntrySource(zip, e) { importPayload(it) }
+                base.lowercase().endsWith(".pac") -> {
+                    // Spreadtrum packages ship a .pac inside the distributor zip: its partitions are read by offsets
+                    val pac = spillEntry(zip, e)
+                    try { FileChannel.open(pac.toPath(), StandardOpenOption.READ).use { ch -> importPac(ChannelSource(ch), ch) } } finally { pac.delete() }
+                }
                 // Sony .ftf: system.sin is the system partition, kernel.sin the kernel with the ramdisk
                 base.matches(Regex("(?i)(system|kernel|boot)\\.sin")) && !(gotSystem && base.startsWith("system", true)) ->
                     zip.getInputStream(e).use { importSin(it, base) }

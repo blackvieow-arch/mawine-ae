@@ -203,8 +203,14 @@ object PacFile {
     fun entries(src: RandomSource): List<Entry> {
         val h = ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN)
         src.read(0, h); h.flip()
-        val count = h.getInt(1072)
+        // Newer packages (BP_R1.0.0 with a product string, 2019+) have four extra header bytes and eight in each
+        // entry: count at 1076, table at 1080, size at 1540, data offset at 1552 (old: 1072/1076/1532/1544).
+        var count = h.getInt(1072)
         var off = h.getInt(1076).toLong() and 0xffffffffL
+        var newer = false
+        if (count !in 1..512 || off <= 0) {
+            count = h.getInt(1076); off = h.getInt(1080).toLong() and 0xffffffffL; newer = true
+        }
         if (count !in 1..512 || off <= 0) throw IOException("PAC: bad file table")
         val out = ArrayList<Entry>()
         repeat(count) {
@@ -213,8 +219,13 @@ object PacFile {
             val entSize = e.getInt(0).takeIf { it in 1600..4096 } ?: 2580
             val id = utf16(e.array(), 4, 256)
             val name = utf16(e.array(), 516, 256)
-            val size = e.getInt(1532).toLong() and 0xffffffffL
-            val data = e.getInt(1544).toLong() and 0xffffffffL
+            var size = e.getInt(if (newer) 1540 else 1532).toLong() and 0xffffffffL
+            var data = e.getInt(if (newer) 1552 else 1544).toLong() and 0xffffffffL
+            if (size <= 0 || data <= 0) {        // fallback to the other layout for mixed packages of the same build
+                val s2 = e.getInt(if (newer) 1532 else 1540).toLong() and 0xffffffffL
+                val d2 = e.getInt(if (newer) 1544 else 1552).toLong() and 0xffffffffL
+                if (s2 > 0 && d2 > 0) { size = s2; data = d2 }
+            }
             if (size > 0 && data > 0 && name.isNotEmpty()) out += Entry(id, name, data, size)
             off += entSize
         }
