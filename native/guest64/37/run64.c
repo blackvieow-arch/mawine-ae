@@ -1107,6 +1107,17 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
         }
         return unix_addr(nr, a[0], (const struct sockaddr_un *)a[1], (u64)a[2], PB(0));
     case NR_getsockname: {
+        // libnl's genl_connect() reads the bound local address back after bind() and needs a sockaddr_nl, while an
+        // emulated netlink socket is an AF_UNIX socketpair end; libnetworkstackutilsjni.so of 17 calls it in JNI_OnLoad
+        // and returns JNI_ERR for uid 1073 when genl_connect fails
+        if (is_nl_fd((int)a[0])) {
+            if (!a[1] || !a[2]) return -14; /* EFAULT */
+            struct { u16 family; u16 pad; u32 pid; u32 groups; } nl = { 16 /*AF_NETLINK*/, 0, (u32)S0(NR_getpid), 0 };
+            u32 have = *(u32 *)a[2], n = have < sizeof nl ? have : (u32)sizeof nl;
+            memcpy((void *)a[1], &nl, n);
+            *(u32 *)a[2] = (u32)sizeof nl;
+            return 0;
+        }
         long r = S3(nr, a[0], a[1], a[2]);
         if (r == 0 && a[1] && a[2] && *(u32 *)a[2] > 2) {
             // a service's socket lives in the run directory as <name>.sock; the guest made it as /dev/socket/<name>
