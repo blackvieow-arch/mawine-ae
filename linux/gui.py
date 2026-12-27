@@ -19,7 +19,7 @@ if not os.environ.get("MAWINE_IN_NS"):
     here = os.path.abspath(__file__)
     os.environ["MAWINE_IN_NS"] = "1"
     try:
-        os.execvp("unshare", ["unshare", "-Urpfm", "--mount-proc", sys.executable, here] + sys.argv[1:])
+        os.execvp("unshare", ["unshare", "-Urpfm", "--propagation", "unchanged", "--mount-proc", sys.executable, here] + sys.argv[1:])
     except Exception as e:
         sys.stderr.write(f"unshare failed: {e}\n")
         # fall through; might still work if pids happen to be small
