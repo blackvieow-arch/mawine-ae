@@ -6,8 +6,8 @@
 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mawine-ae — эмулятор старых Android-прошивок на современном телефоне</title>
-<meta name="description" content="mawine-ae (mawine ae) — эмулятор Android для запуска старых стоковых прошивок: Samsung TouchWiz, Xiaomi MIUI, HTC Sense и AOSP прямо на современном смартфоне. Без root и без ПК. APK, открытый код GPL-3.0, пакет dev.retrodroid.">
-<meta name="keywords" content="mawine-ae, mawine ae, эмулятор андроид, старые прошивки, TouchWiz, MIUI, HTC Sense, AOSP, AEmulator, Android эмулятор, RetroDroid, dev.retrodroid">
+<meta name="description" content="mawine-ae — эмулятор старых Android-прошивок (Samsung TouchWiz, Xiaomi MIUI, HTC Sense, AOSP) на современном телефоне без root и теперь на Linux-ПК: собственный QEMU, binderd и PyQt6 GUI. APK и открытый код GPL-3.0.">
+<meta name="keywords" content="mawine-ae, mawine ae, эмулятор андроид, старые прошивки, TouchWiz, MIUI, HTC Sense, AOSP, Android эмулятор, Android на Linux, эмулятор Android для Linux, QEMU, RetroDroid, dev.retrodroid">
 <meta name="robots" content="index, follow">
 <link rel="canonical" href="https://blackvieow-arch.github.io/mawine-ae/">
 <meta property="og:type" content="website">
@@ -49,6 +49,7 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
   <p class="tag">Эмулятор старых Android-прошивок для современного телефона: стоковые <b>TouchWiz</b>, <b>MIUI</b>, <b>HTC Sense</b> и <b>AOSP</b> запускаются прямо на устройстве — без root и без ПК.</p>
   <div class="btns">
     <a class="btn primary" href="https://github.com/blackvieow-arch/mawine-ae/releases/latest">Скачать APK</a>
+    <a class="btn" href="#linux">Linux Desktop PoC</a>
     <a class="btn" href="https://github.com/blackvieow-arch/mawine-ae">GitHub</a>
     <a class="btn" href="https://t.me/mawineae">Telegram @mawineae</a>
   </div>
@@ -59,6 +60,24 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
   <p><b>mawine-ae</b> (mawine ae) — форк <a href="https://github.com/uxazu/AEmulator">AEmulator</a> (GPL-3.0) с собственными исправлениями и брендированием. Пакет сохраняет историческое имя <code>dev.retrodroid</code>, поэтому уже существующие образы и данные не теряются; приложение ставится рядом с оригиналом.</p>
 </section>
 
+<section id="linux">
+  <h2>🆕 Linux Desktop PoC</h2>
+  <div class="card">
+    <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center">
+      <img src="assets/linux-s5mini.png" alt="Samsung Galaxy S5 mini (Android 6.0.1) на Linux" width="190" style="border-radius:14px;border:1px solid var(--line);max-width:100%;height:auto">
+      <div style="flex:1;min-width:240px">
+        <h3>Samsung Galaxy S5 mini (SM-G800F, Android 6.0.1) на Linux-ПК</h3>
+        <p>Запуск старого Android прямо на компьютере: собственный QEMU 8.2.4 x86_64, собственный binder-демон и <b>PyQt6 GUI</b> — выбор образа, запуск, живой экран, тач мышью, кнопки устройства, скриншоты и журнал.</p>
+        <p style="margin-top:8px">Загрузка до локскрина и <code>sys.boot_completed=1</code> за ~45 секунд. Требуется Linux x86_64 с Python 3 и PyQt6; образы Android в архив не входят.</p>
+        <p style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">
+          <a class="btn primary" href="https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae">Скачать Linux PoC</a>
+          <a class="btn" href="https://github.com/blackvieow-arch/mawine-ae/tree/main/linux">Исходники и инструкция</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section>
   <h2>Что уже работает</h2>
   <div class="grid">
@@ -67,6 +86,7 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
     <div class="card"><h3>Nexus 4 · AOSP 4.4.4</h3><p>Рабочий стол и приложения.</p></div>
     <div class="card"><h3>Xiaomi Redmi 1S · MIUI 8 (4.4.2)</h3><p>Работает полностью.</p></div>
     <div class="card"><h3>Samsung GT-I9100 · TouchWiz 2.3.3</h3><p>Грузится; binder нестабилен, часть окон белая, без звука.</p></div>
+    <div class="card"><h3>Samsung SM-G800F · TouchWiz 6.0.1</h3><p>Linux Desktop PoC: локскрин, <code>sys.boot_completed=1</code> за ~45 с, собственный QEMU и binderd. В APK — новый движок в разработке.</p></div>
     <div class="card"><h3>Другие прошивки</h3><p>Таблица проверенных прошивок и настроек — в <a href="https://github.com/blackvieow-arch/mawine-ae/blob/main/docs/firmware.md">docs/firmware.md</a>.</p></div>
   </div>
 </section>
@@ -93,7 +113,7 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
 
 <footer>
   <div class="badge">GPL-3.0 · пакет dev.retrodroid</div><br>
-  mawine-ae — форк AEmulator · <a href="https://github.com/blackvieow-arch/mawine-ae">исходники</a> · <a href="https://t.me/mawineae">Telegram</a>
+  mawine-ae — форк AEmulator · <a href="https://github.com/blackvieow-arch/mawine-ae">исходники</a> · <a href="https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae">Linux Desktop PoC</a> · <a href="https://t.me/mawineae">Telegram</a>
 </footer>
 </div>
 </body>

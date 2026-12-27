@@ -21,6 +21,7 @@ HTC Sense и AOSP запускаются прямо на устройстве, �
 - **Nexus 4, AOSP 4.4.4** — рабочий стол и приложения.
 - **Xiaomi Redmi 1S, MIUI 8 (4.4.2)** — работает полностью.
 - **Samsung GT-I9100, TouchWiz 2.3.3** — грузится, но нестабилен binder, часть окон белая, без звука.
+- **Linux Desktop PoC (новое)** — S5 mini SM-G800F (6.0.1, TouchWiz) загружается на Linux-ПК до локскрина за ~45 с через собственный QEMU + binderd + PyQt6 GUI: [linux/README.md](linux/README.md), сборка в [Releases → linux-mawine-ae](https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae).
 
 32-битная Samsung 6.0.1 (SM-G900F) упирается в binder 6.0 старого движка — путь для 6.0
 теперь через 64-битные прошивки (N64), см. Nexus 5X.
@@ -31,6 +32,7 @@ HTC Sense и AOSP запускаются прямо на устройстве, �
 - Актуальная версия: [Releases](https://github.com/blackvieow-arch/mawine-ae/releases/latest).
 - Архив старых версий **0.1.0–0.2.6** (19 APK, ~1.4 ГБ):
   [archive](https://github.com/blackvieow-arch/mawine-ae/releases/tag/archive).
+- **Linux Desktop PoC** (x86_64, GUI, свой binderd/QEMU): [linux-mawine-ae](https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae), подробности — [linux/README.md](linux/README.md).
 
 ## Сборка
 
