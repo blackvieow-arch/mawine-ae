@@ -924,13 +924,18 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         if (k == "service.bootanim.exit" && v == "0" && engine == Engine.N64 && kernel.clientComposition)
             Thread { clientComposition() }.start()
         if (k == "service.bootanim.exit" && v == "1" && screenUpAt == 0L) screenUpAt = System.currentTimeMillis()
-        if ((k == "sys.boot_completed" || k == "dev.bootcomplete") && v == "1" && bootDoneAt == 0L) {
-            bootDoneAt = System.currentTimeMillis()
-            everBooted = true
-            log("★ system booted in ${(bootDoneAt - bootAt) / 1000} s")
-            setState(State.RUNNING)
-            Thread { afterBoot() }.start()
-        }
+        if ((k == "sys.boot_completed" || k == "dev.bootcomplete") && v == "1" && bootDoneAt == 0L) markBooted()
+        // Samsung's SurfaceFlinger (and some old ROMs) finish the boot animation without setting sys.boot_completed
+        else if (k == "boot.sfbootcomplete" && v == "1" && bootDoneAt == 0L) markBooted("boot animation finished")
+    }
+
+    private fun markBooted(note: String? = null) {
+        if (bootDoneAt != 0L) return
+        bootDoneAt = System.currentTimeMillis()
+        everBooted = true
+        log("★ system booted in ${(bootDoneAt - bootAt) / 1000} s" + if (note != null) " ($note)" else "")
+        setState(State.RUNNING)
+        Thread { afterBoot() }.start()
     }
 
     /**
