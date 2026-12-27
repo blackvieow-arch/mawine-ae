@@ -165,6 +165,7 @@ class TreeFixer(
     fun fixup(owners: Boolean = true) {
         if (owners) seedOwners()
         installEngineFiles()
+        kkExynos3Gralloc()
         unpackOdexXz()
         protectOat()
         fixThemeXml()
@@ -183,10 +184,12 @@ class TreeFixer(
         aconfigStorage()
         kernelPolicyUnread()
         makeSysNodes()
+        samsungUsbGadget()
         makeProcMounts()
         resolvConf()
         caCerts()
         audioPolicy()
+        samsungBoardAudioPolicy()
         qtaguid()
         if (engine == Engine.N64 && kernel.webView64) for (dir in listOf("product/app", "system/app", "system/product/app", "system_ext/app"))
             File(root, dir).listFiles().orEmpty().filter { it.isDirectory && it.name.contains("webview", true) }
@@ -1482,6 +1485,113 @@ class TreeFixer(
         if (engine != Engine.N64 || img.api < 37) return
         val f = File(root, "dev/binderfs/features/freeze_notification")
         if (!f.isFile) { f.parentFile?.mkdirs(); f.writeText("1") }
+    }
+
+    /**
+     * TouchWiz on Exynos3 (Galaxy S5 mini): libgui checks every queued buffer for Samsung's gralloc handle
+     * (12, fd + 22 ints, magic 0x3141592 at 0x18) and writes 8 bytes at 0x60; the engine's gralloc gives the
+     * AOSP handle, so SurfaceFlinger dies on its first frame. Our 32-bit wrapper keeps the engine gralloc
+     * (renamed libgralloc_rom.so) and only lays out the handle the way libgui expects.
+     */
+    private fun kkExynos3Gralloc() {
+        if (engine != Engine.KK) return
+        val gui = File(root, "system/lib/libgui.so")
+        if (!contains(gui, "invalid gralloc handle (at %p)")) return
+        val props = runCatching { File(root, "system/build.prop").readText() }.getOrDefault("")
+        val board = Regex("(?m)^ro\\.board\\.platform=(.+)$").find(props)?.groupValues?.get(1)?.trim()?.lowercase() ?: return
+        if (!board.startsWith("exynos3")) return
+        val asset = "engines/kk/gralloc_exynos3.so"
+        val wrapSize = runCatching { EngineAssets.size(ctx, asset) }.getOrDefault(-1L)
+        val hw = File(root, "system/lib/hw/gralloc.default.so")
+        if (wrapSize <= 0 || !hw.isFile || hw.length() == wrapSize) return
+        runCatching {
+            val rom = File(root, "system/lib/libgralloc_rom.so")
+            if (!rom.isFile) {
+                hw.copyTo(rom, overwrite = true)
+                rom.setReadable(true, false); rom.setExecutable(true, false)
+            }
+            EngineAssets.open(ctx, asset).use { i -> hw.outputStream().use { o -> i.copyTo(o) } }
+            hw.setReadable(true, false); hw.setExecutable(true, false)
+            log("gralloc: Exynos3 handle layout wrapper in front of the gralloc")
+        }.onFailure { log("gralloc Exynos3: ${it.message}") }
+    }
+
+    /** Samsung 5.x/6.x UsbService throws "USB Device Not Supported while trying to start UsbHostRestrictor" when
+     * /sys/class/android_usb does not exist; make the gadget files it reads (plain files in the image's sys). */
+    private fun samsungUsbGadget() {
+        if (engine != Engine.KK || img.api !in 21..25) return
+        val needle = "USB Device Not Supported while trying to start UsbHostRestrictor".toByteArray(Charsets.ISO_8859_1)
+        fun inBytes(b: ByteArray): Boolean {
+            var i = 0
+            while (i <= b.size - needle.size) {
+                if (b[i] == needle[0]) {
+                    var k = 1
+                    while (k < needle.size && b[i + k] == needle[k]) k++
+                    if (k == needle.size) return true
+                }
+                i++
+            }
+            return false
+        }
+        fun inFile(f: File): Boolean = runCatching {
+            if (!f.isFile || f.length() > (200L shl 20)) return@runCatching false
+            val b = f.readBytes()
+            if (inBytes(b)) return@runCatching true
+            if (f.name.endsWith(".jar")) java.util.zip.ZipFile(f).use { z ->
+                z.entries().asSequence().any { e -> !e.isDirectory && e.name.endsWith(".dex") &&
+                    runCatching { z.getInputStream(e).use { inBytes(it.readBytes()) } }.getOrDefault(false) }
+            } else false
+        }.getOrDefault(false)
+        val found = listOf("system/framework/arm/services.odex", "system/framework/oat/arm/services.odex", "system/framework/services.jar")
+            .any { inFile(File(root, it)) }
+        if (!found) return
+        runCatching {
+            val base = File(root, "sys/class/android_usb/android0").apply { mkdirs() }
+            var d: File? = File(root, "sys/class/android_usb")
+            while (d != null && d.path.length > root.path.length && d.path.startsWith(root.path)) {
+                runCatching { Os.chmod(d.path, 493) }; d = d.parentFile
+            }
+            val nodes = linkedMapOf(
+                "state" to "DISCONNECTED", "functions" to "mtp", "enable" to "1", "bcdUSB" to "0x0200",
+                "usb30en" to "0", "ss_host_available" to "0", "f_mass_storage/lun/file" to "",
+                "f_rndis/ethaddr" to "02:00:00:00:00:01", "f_audio_source/pcm" to "",
+                "idVendor" to "04e8", "idProduct" to "6860", "iManufacturer" to "SAMSUNG",
+                "iProduct" to "SAMSUNG_Android", "iSerial" to "", "bDeviceClass" to "0",
+                "bDeviceSubClass" to "0", "bDeviceProtocol" to "0",
+            )
+            for ((n, v) in nodes) {
+                val f = File(base, n)
+                f.parentFile?.mkdirs()
+                var dir: File? = f.parentFile
+                while (dir != null && dir.path.length > root.path.length && dir.path.startsWith(root.path)) {
+                    runCatching { Os.chmod(dir.path, 493) }; dir = dir.parentFile
+                }
+                if (!f.isFile || (f.length() == 0L && v.isNotEmpty())) f.writeText(if (v.isEmpty()) "" else v + "\n")
+                runCatching { Os.chmod(f.path, 420) }
+            }
+            log("usb: /sys/class/android_usb/android0 gadget files made")
+        }.onFailure { log("usb gadget files: ${it.message}") }
+    }
+
+    /** Samsung TouchWiz 4.4/5.x: the fallback audio_policy.default.so cannot open the emulator HAL; the board's own
+     * policy (audio_policy.msm8960.so etc, parked by sanitize) is the real one and works in front of it. */
+    private fun samsungBoardAudioPolicy() {
+        if (engine != Engine.KK || !img.settings.audio) return
+        if (!img.skin.contains("TouchWiz", true) && !img.skin.contains("Samsung", true)) return
+        val hw = File(root, "system/lib/hw/audio_policy.default.so")
+        val parkedDir = File(root, "system/.aemu-parked")
+        val cand = parkedDir.listFiles().orEmpty()
+            .filter { it.isFile && Regex("system#lib#hw#audio_policy\\.(?!default\\.|goldfish\\.).+\\.so").matches(it.name) }
+            .sortedByDescending { it.name.contains("msm8960", true) }
+            .firstOrNull() ?: return
+        runCatching {
+            if (hw.isFile && hw.length() == cand.length() && hw.readBytes().contentEquals(cand.readBytes())) return
+            val orig = File(parkedDir, "system#lib#hw#audio_policy.default.orig")
+            if (hw.isFile && !orig.isFile) hw.copyTo(orig, overwrite = true)
+            cand.copyTo(hw, overwrite = true)
+            hw.setReadable(true, false); hw.setExecutable(true, false)
+            log("audio: board policy ${cand.name.substringAfter("audio_policy.").removeSuffix(".so")} in place of the default one")
+        }.onFailure { log("audio board policy: ${it.message}") }
     }
 
     private fun makeSysNodes() {
