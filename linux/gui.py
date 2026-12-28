@@ -86,6 +86,7 @@ class Bridge(QObject):
     importProgress = pyqtSignal(int, str)
     importDone = pyqtSignal(str)
     importFailed = pyqtSignal(str)
+    importCancelled = pyqtSignal()
 
 
 class ImportWorker(threading.Thread):
@@ -126,13 +127,17 @@ class ImportWorker(threading.Thread):
                     image_id = line.split("=", 1)[1].strip()
                     self.bridge.importProgress.emit(100, "Готово")
             rc = self.proc.wait()
-            if rc == 0 and image_id and not self.cancel:
+            if self.cancel:
+                self.bridge.importCancelled.emit()
+            elif rc == 0 and image_id:
                 self.bridge.importDone.emit(image_id)
-            elif not self.cancel:
+            else:
                 tail = "\n".join(out[-40:]) or f"mawine-import завершился с кодом {rc}"
                 self.bridge.importFailed.emit(tail)
         except Exception:
-            if not self.cancel:
+            if self.cancel:
+                self.bridge.importCancelled.emit()
+            else:
                 self.bridge.importFailed.emit(traceback.format_exc())
 
 
@@ -536,6 +541,7 @@ class MainWindow(QMainWindow):
         self.bridge.importProgress.connect(self._on_import_progress)
         self.bridge.importDone.connect(self._on_import_done)
         self.bridge.importFailed.connect(self._on_import_failed)
+        self.bridge.importCancelled.connect(self._on_import_cancelled)
 
     # ------------------------------------------------------------- images
     def refresh_images(self):
@@ -666,7 +672,16 @@ class MainWindow(QMainWindow):
         self.append_log(f"Папка образов: {self.images_dir}")
 
     def import_firmware(self):
-        if self.importing or (self.backend is not None and self.backend.is_alive()):
+        if self.importing:
+            if self.importer is not None:
+                self.importer.cancel = True
+                if self.importer.proc is not None:
+                    try: self.importer.proc.terminate()
+                    except Exception: pass
+                self.badge.setText("Отмена импорта…")
+                self.import_btn.setEnabled(False)
+            return
+        if self.backend is not None and self.backend.is_alive():
             return
         start_dir = "/home/cat/Загрузки" if os.path.isdir("/home/cat/Загрузки") else os.path.expanduser("~/Загрузки")
         if not os.path.isdir(start_dir):
@@ -701,9 +716,15 @@ class MainWindow(QMainWindow):
         self.badge.setText("Импорт… 0%")
         self.badge.setProperty("state", "running")
         self._restyle(self.badge)
-        for w in (self.start_btn, self.stop_btn, self.add_btn, self.import_btn, self.settings_btn,
+        try:
+            self._import_before = set(os.listdir(self.images_dir))
+        except Exception:
+            self._import_before = set()
+        for w in (self.start_btn, self.stop_btn, self.add_btn, self.settings_btn,
                   self.refresh_btn, self.image_list):
             w.setEnabled(False)
+        self.import_btn.setEnabled(True)
+        self.import_btn.setText("Отменить импорт")
         self.importer = ImportWorker(self.images_dir, path, self.bridge)
         self.importer.start()
 
@@ -724,6 +745,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         self.add_btn.setEnabled(True)
         self.import_btn.setEnabled(True)
+        self.import_btn.setText("Импорт прошивки…")
         self.settings_btn.setEnabled(True)
         self.refresh_btn.setEnabled(True)
         self.image_list.setEnabled(True)
@@ -739,6 +761,33 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "mawine-ae Desktop",
                                 f"Прошивка импортирована.\nID: {image_id}\nПапка: {self.current_dir}\n\n"
                                 "Образ добавлен в список — можно запускать.")
+
+    def _on_import_cancelled(self):
+        self._finish_import_ui()
+        self.badge.setText("Импорт отменён")
+        self.badge.setProperty("state", "")
+        self._restyle(self.badge)
+        # remove partial images created by this cancelled import (only new directories)
+        before = getattr(self, "_import_before", set())
+        try:
+            for n in os.listdir(self.images_dir):
+                if n in before:
+                    continue
+                p = os.path.join(self.images_dir, n)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    for root, dirs, files in os.walk(p):
+                        try: os.chmod(root, 0o700)
+                        except Exception: pass
+                        for f in files:
+                            try:
+                                fp = os.path.join(root, f)
+                                if not os.path.islink(fp): os.chmod(fp, 0o600)
+                            except Exception: pass
+                    shutil.rmtree(p, ignore_errors=True)
+        except Exception:
+            pass
+        self.refresh_images()
+        self.append_log("Импорт отменён, частичные файлы удалены.")
 
     def _on_import_failed(self, text):
         self._finish_import_ui()
