@@ -224,7 +224,15 @@ class Backend(threading.Thread):
     def run(self):
         r = None
         try:
-            r = runner_mod.Runner(self.img_dir, self.opts)
+            try:
+                _meta = json.load(open(os.path.join(self.img_dir, "image.json"), encoding="utf-8"))
+            except Exception:
+                _meta = {}
+            if _meta.get("engine") == "n64" or _meta.get("abi") == "arm64-v8a":
+                import n64_runner
+                r = n64_runner.N64Runner(self.img_dir, self.opts)
+            else:
+                r = runner_mod.Runner(self.img_dir, self.opts)
             self.runner = r
             r.log_cb = lambda m: self.bridge.logLine.emit(m)
             r.prop_cb = lambda k, v: self.bridge.propChanged.emit(k, v)
@@ -884,12 +892,21 @@ class MainWindow(QMainWindow):
             self.badge.setText(f"Запуск… {int(time.time() - self.start_ts)} с")
         fb = os.path.join(r.root, "dev/graphics/fb0")
         try:
-            with open(fb, "rb") as f:
-                data = f.read(self.img_w * self.img_h * 2)
-            if len(data) == self.img_w * self.img_h * 2 and any(data):
-                img = QImage(data, self.img_w, self.img_h, self.img_w * 2, QImage.Format.Format_RGB16).copy()
-                self.last_frame = img
-                self.screen.set_frame(img, self.img_w, self.img_h)
+            if getattr(r, "n64", False):
+                need = self.img_w * self.img_h * 4
+                with open(fb, "rb") as f:
+                    data = f.read(need)
+                if len(data) == need and any(data):
+                    img = QImage(data, self.img_w, self.img_h, self.img_w * 4, QImage.Format.Format_RGBA8888).copy()
+                    self.last_frame = img
+                    self.screen.set_frame(img, self.img_w, self.img_h)
+            else:
+                with open(fb, "rb") as f:
+                    data = f.read(self.img_w * self.img_h * 2)
+                if len(data) == self.img_w * self.img_h * 2 and any(data):
+                    img = QImage(data, self.img_w, self.img_h, self.img_w * 2, QImage.Format.Format_RGB16).copy()
+                    self.last_frame = img
+                    self.screen.set_frame(img, self.img_w, self.img_h)
         except Exception:
             pass
 

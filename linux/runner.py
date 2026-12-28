@@ -94,6 +94,166 @@ class PropAreaV1:
             self._w32(4, self._u32(4) + 1)
             return True
 
+class PropAreaV2:
+    """Bionic property area v2 (Trie/Binary-Tree, Android 8.0+)."""
+    DATA = 128
+    VALUE_MAX = 92
+    def __init__(self, path):
+        self.path = path
+        self.f = open(path, "r+b")
+        self.m = mmap.mmap(self.f.fileno(), 0)
+        self.lock = threading.RLock()
+        self.cap = len(self.m)
+        self.data_size = self.cap - self.DATA
+    def close(self):
+        try: self.m.flush()
+        except Exception: pass
+        try: self.m.close(); self.f.close()
+        except Exception: pass
+    def _u32(self, off):
+        return struct.unpack_from("<I", self.m, off)[0]
+    def _w32(self, off, v):
+        struct.pack_into("<I", self.m, off, v & 0xffffffff)
+    def count(self):
+        return len(self.all())
+    def all(self):
+        out = []
+        root_children = self._u32(self.DATA + 16)
+        if root_children > 0:
+            self._collect(root_children, out)
+        return out
+    def _collect(self, bt, out):
+        if bt <= 0 or bt + 20 > self.data_size: return
+        pos = self.DATA + bt
+        prop = self._u32(pos + 4)
+        if prop > 0 and prop + 96 <= self.data_size:
+            ppos = self.DATA + prop
+            serial = self._u32(ppos)
+            vlen = min((serial >> 24) & 0xff, self.VALUE_MAX - 1)
+            vb = bytes(self.m[ppos + 4: ppos + 4 + vlen])
+            nlen = 0
+            while ppos + 96 + nlen < self.cap and self.m[ppos + 96 + nlen] != 0: nlen += 1
+            nb = bytes(self.m[ppos + 96: ppos + 96 + nlen])
+            out.append((nb.decode("utf-8", "replace"), vb.decode("utf-8", "replace")))
+        for off in (8, 12, 16):
+            c = self._u32(pos + off)
+            if c > 0: self._collect(c, out)
+    def get(self, name):
+        with self.lock:
+            p = self._find_property(name, False)
+            if p <= 0: return None
+            pos = self.DATA + p
+            serial = self._u32(pos)
+            ln = min((serial >> 24) & 0xff, self.VALUE_MAX - 1)
+            return bytes(self.m[pos + 4: pos + 4 + ln]).decode("utf-8", "replace")
+    def put(self, name, value):
+        with self.lock:
+            nb = name.encode("utf-8"); vb = value.encode("utf-8")
+            if not nb or len(nb) >= 512: return False
+            vb = vb[:self.VALUE_MAX - 1]
+            p = self._find_property(name, True)
+            if p <= 0: return False
+            pos = self.DATA + p
+            s0 = self._u32(pos)
+            self.m[pos:pos + 4] = struct.pack("<I", (s0 | 1) & 0xffffffff)
+            self.m[pos + 4: pos + 4 + len(vb)] = vb
+            self.m[pos + 4 + len(vb)] = 0
+            self._w32(pos, (len(vb) << 24) | (((s0 | 1) + 1) & 0xffffff))
+            self._w32(4, (self._u32(4) + 1) & 0xffffffff)
+            return True
+    def _alloc(self, size):
+        aligned = (size + 3) & ~3
+        used = self._u32(0)
+        if used + aligned > self.data_size: return -1
+        self._w32(0, used + aligned)
+        start = self.DATA + used
+        self.m[start:start + aligned] = b"\0" * aligned
+        return used
+    def _new_bt(self, seg):
+        off = self._alloc(20 + len(seg) + 1)
+        if off < 0: return -1
+        pos = self.DATA + off
+        self._w32(pos, len(seg))
+        self.m[pos + 20: pos + 20 + len(seg)] = seg
+        self.m[pos + 20 + len(seg)] = 0
+        return off
+    def _new_info(self, name, value):
+        off = self._alloc(96 + len(name) + 1)
+        if off < 0: return -1
+        pos = self.DATA + off
+        self._w32(pos, len(value) << 24)
+        self.m[pos + 4: pos + 4 + len(value)] = value
+        self.m[pos + 4 + len(value)] = 0
+        self.m[pos + 96: pos + 96 + len(name)] = name
+        self.m[pos + 96 + len(name)] = 0
+        return off
+    @staticmethod
+    def _cmp(a, b):
+        if len(a) != len(b): return -1 if len(a) < len(b) else 1
+        return (a > b) - (a < b)
+    def _find_bt(self, root, seg, alloc):
+        cur = root
+        while cur > 0 and cur + 20 <= self.data_size:
+            pos = self.DATA + cur
+            namelen = self._u32(pos)
+            cur_name = bytes(self.m[pos + 20: pos + 20 + namelen])
+            c = self._cmp(seg, cur_name)
+            if c == 0: return cur
+            if c < 0:
+                left = self._u32(pos + 8)
+                if left != 0: cur = left
+                elif alloc:
+                    nb = self._new_bt(seg)
+                    if nb < 0: return -1
+                    self._w32(pos + 8, nb); return nb
+                else: return -1
+            else:
+                right = self._u32(pos + 12)
+                if right != 0: cur = right
+                elif alloc:
+                    nb = self._new_bt(seg)
+                    if nb < 0: return -1
+                    self._w32(pos + 12, nb); return nb
+                else: return -1
+        return -1
+    def _find_property(self, name, alloc):
+        parts = name.split(".")
+        cur = 0
+        for seg_s in parts:
+            seg = seg_s.encode("utf-8")
+            if not seg: return -1
+            pos = self.DATA + cur
+            children = self._u32(pos + 16)
+            if children == 0:
+                if not alloc: return -1
+                nb = self._new_bt(seg)
+                if nb < 0: return -1
+                self._w32(pos + 16, nb); children = nb
+            nxt = self._find_bt(children, seg, alloc)
+            if nxt < 0: return -1
+            cur = nxt
+        pos = self.DATA + cur
+        prop = self._u32(pos + 4)
+        if prop != 0: return prop
+        if not alloc: return -1
+        ni = self._new_info(name.encode("utf-8"), b"")
+        if ni < 0: return -1
+        self._w32(pos + 4, ni)
+        return ni
+
+
+def open_prop_area(path):
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(16)
+        if len(hdr) >= 16:
+            magic, ver = struct.unpack_from("<II", hdr, 8)
+            if magic == 0x504f5250 and (ver & 0xffffffff) == 0xfc6ed0ab:
+                return PropAreaV2(path)
+    except Exception:
+        pass
+    return PropAreaV1(path)
+
 # ------------------------------------------------------------- property service
 class PropServer(threading.Thread):
     def __init__(self, path, area, on_set=None):
@@ -597,7 +757,7 @@ class Runner:
         tpl = os.path.join(self.dir, "props.base")
         shutil.copyfile(tpl, self.props_file)
         os.chmod(self.props_file, 0o600)
-        self.area = PropAreaV1(self.props_file)
+        self.area = open_prop_area(self.props_file)
         # persist.* saved by guest
         pdir = os.path.join(self.root, "data/property")
         if os.path.isdir(pdir):
@@ -849,18 +1009,26 @@ class Runner:
                 open(os.path.join(d, k), "w").write(v)
             except Exception: pass
 
-def save_fb_png(root, w, h, path):
-    """Save guest RGB565 fb0 as PNG using only the standard library."""
+def save_fb_png(root, w, h, path, bpp=2):
+    """Save guest fb0 as PNG using only the standard library (bpp=2 RGB565, bpp=4 RGBA/RGBX)."""
     import zlib
-    data = open(os.path.join(root, "dev/graphics/fb0"), "rb").read(w * h * 2)
-    if len(data) < w * h * 2:
+    need = w * h * bpp
+    data = open(os.path.join(root, "dev/graphics/fb0"), "rb").read(need)
+    if len(data) < need:
         raise RuntimeError("fb0 shorter than expected")
-    px = struct.unpack("<%dH" % (w * h), data)
-    rgb = bytearray(w * h * 3)
-    for i, c in enumerate(px):
-        rgb[i * 3] = ((c >> 11) & 31) * 255 // 31
-        rgb[i * 3 + 1] = ((c >> 5) & 63) * 255 // 63
-        rgb[i * 3 + 2] = (c & 31) * 255 // 31
+    if bpp == 4:
+        rgb = bytearray(w * h * 3)
+        for i in range(w * h):
+            rgb[i * 3] = data[i * 4]
+            rgb[i * 3 + 1] = data[i * 4 + 1]
+            rgb[i * 3 + 2] = data[i * 4 + 2]
+    else:
+        px = struct.unpack("<%dH" % (w * h), data)
+        rgb = bytearray(w * h * 3)
+        for i, c in enumerate(px):
+            rgb[i * 3] = ((c >> 11) & 31) * 255 // 31
+            rgb[i * 3 + 1] = ((c >> 5) & 63) * 255 // 63
+            rgb[i * 3 + 2] = (c & 31) * 255 // 31
     stride = w * 3
     raw = bytearray()
     for y in range(h):
@@ -890,7 +1058,15 @@ def main():
     args = ap.parse_args()
     imgs = os.path.abspath(os.path.expanduser(args.images_dir)) if args.images_dir else default_images_dir()
     d = args.image if os.path.isdir(args.image) else os.path.join(imgs, args.image)
-    r = Runner(d, args)
+    try:
+        _m = json.load(open(os.path.join(d, "image.json")))
+    except Exception:
+        _m = {}
+    if _m.get("engine") == "n64" or _m.get("abi") == "arm64-v8a":
+        from n64_runner import N64Runner
+        r = N64Runner(d, args)
+    else:
+        r = Runner(d, args)
     def sig(signum, frame):
         r.stopping = True
         raise KeyboardInterrupt
@@ -905,7 +1081,8 @@ def main():
             if r.booted_evt.is_set():
                 time.sleep(args.shot_delay)
                 s = r.meta.get("settings", {})
-                save_fb_png(r.root, int(s.get("width", 540)), int(s.get("height", 960)), args.shot)
+                save_fb_png(r.root, int(s.get("width", 540)), int(s.get("height", 960)), args.shot,
+                            bpp=4 if getattr(r, "n64", False) else 2)
                 print(f"[{time.strftime('%H:%M:%S')}] screenshot saved: {args.shot}", flush=True)
             else:
                 print(f"[{time.strftime('%H:%M:%S')}] boot was not completed before timeout", flush=True)

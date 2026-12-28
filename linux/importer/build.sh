@@ -93,7 +93,7 @@ python3 - "$ROOT/app/src/main/assets" "$PREFIX/importer/assets" <<'PY'
 import hashlib, os, shutil, sys
 src, out = sys.argv[1], sys.argv[2]
 lines = []
-for d in ("engines/common", "engines/gb", "engines/kk"):
+for d in ("engines/common", "engines/gb", "engines/kk", "engines/n64-gl", "engines/n64-37", "engines/n64-37-gsi", "engines/n64-37-own"):
     for root, _, files in os.walk(os.path.join(src, d)):
         for n in sorted(files):
             p = os.path.join(root, n)

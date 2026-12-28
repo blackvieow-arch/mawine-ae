@@ -41,7 +41,7 @@ enum {
     NR_prctl = 167, NR_getpid = 172, NR_getuid = 174, NR_geteuid = 175, NR_getgid = 176, NR_getegid = 177, NR_gettid = 178,
     NR_socket = 198, NR_socketpair = 199, NR_bind = 200, NR_connect = 203, NR_getsockname = 204, NR_sendto = 206, NR_setsockopt = 208, NR_getsockopt = 209,
     NR_shutdown = 210, NR_sendmsg = 211, NR_recvmsg = 212, NR_munmap = 215, NR_execve = 221, NR_mmap = 222, NR_mprotect = 226,
-    NR_renameat2 = 276, NR_memfd_create = 279, NR_statx = 291,
+    NR_renameat2 = 276, NR_memfd_create = 279, NR_statx = 291, NR_faccessat2 = 439,
 };
 
 #define AT_FDCWD (-100)
@@ -88,6 +88,9 @@ static int g_ruid, g_rgid;      // ...and its real ones
 static u32 g_real_uid;
 static char g_qemu[512];        // qemu-arm for the firmware's 32-bit programs (AEMU64_QEMU)
 static int g_crash;
+static int g_under_qemu;   // qemu-user already maps /proc/self/fd links to guest paths
+static int g_trace_dbg;
+static u32 g_host_uid;     // real host uid (qemu-user may report a virtual uid via guest_ids)
 static u64 g_logdev, g_logino;      // the service log on descriptor 2 (a file or a pipe to the app)
 static int g_logpipe;
 static u64 g_inino;                 // ...and the pipe on descriptor 0
@@ -167,7 +170,9 @@ static const char *xl(const char *p, char *buf, int *err) {
     // translated code is slow: the 32-bit zygote starts without its minutes of class preloading
     if (g_is32 && seq(n, "/system/etc/preloaded-classes")) memcpy(n, "/proc/.task1/none", 18);
     if (pre(n, "/dev/") && host_dev(n + 5)) return p;
-    if (g_props[0] && seq(n, "/dev/__properties__")) return g_props;
+    // 17: bionic's property code probes "<area>/legacy_system_prop_area" with access() before mapping the
+    // single-file property area; without this alias the probe fails with ENOTDIR and every property reads empty
+    if (g_props[0] && (seq(n, "/dev/__properties__") || seq(n, "/dev/__properties__/legacy_system_prop_area"))) return g_props;
     if (pre(n, g_root) && (n[g_rootlen] == '/' || !n[g_rootlen])) return p;   // already a host path (our own argv)
     if (g_sdlen) {
         // the guest's card: plain directories for it, the shared folder of the phone underneath
@@ -668,6 +673,8 @@ static long do_exec(const char *path, char *const argv[], char *const envp[]) {
     memcpy(e_id, "AEMU64_ID=", 10); memcpy(e_id + o, s, slen(s)); o += slen(s); e_id[o++] = ',';
     s = utoa((u64)g_gid, t + sizeof t); memcpy(e_id + o, s, slen(s) + 1);
     *a++ = e_id; *a++ = e_f;
+    if (g_under_qemu) *a++ = "AEMU64_UNDER_QEMU=1";
+    static char e_hu[40]; { char *q = utoa(g_host_uid, t + sizeof t); memcpy(e_hu, "AEMU64_HOST_UID=", 16); memcpy(e_hu + 16, q, slen(q) + 1); *a++ = e_hu; }
     if (g_crash) *a++ = "AEMU64_CRASH=1";
     static char e_input[130];
     if (g_input[0]) { memcpy(e_input, "AEMU64_INPUT=", 13); memcpy(e_input + 13, g_input, slen(g_input) + 1); *a++ = e_input; }
@@ -957,6 +964,7 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
         }
         return r;
     }
+    case NR_faccessat2:
     case NR_faccessat: {
         char *b1 = PB(0);
         if (P(1)) {
@@ -1019,7 +1027,7 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
             const char *q = P(1) + 6; while (*q && *q != '/') q++;
             if (pre(q, "/fd/")) {
                 if (pre(t, "/memfd:aemu-ashmem")) memcpy(t, "/dev/ashmem", 12);
-                else if (!(pre(t, g_root) && (t[g_rootlen] == '/' || !t[g_rootlen])) && !pre(t, "/dev/") &&
+                else if (!g_under_qemu && !(pre(t, g_root) && (t[g_rootlen] == '/' || !t[g_rootlen])) && !pre(t, "/dev/") &&
                          !(g_sdlen && pre(t, g_sd))) memcpy(t, "/dev/null", 10);
             }
         }
@@ -1652,6 +1660,7 @@ static void install_filter(void) {
     f[n++] = JEQ(280 /* bpf */, L_TRAP, 0);
     f[n++] = JEQ(261 /* prlimit64 */, L_TRAP, 0);
     f[n++] = JEQ(164 /* setrlimit */, L_TRAP, 0);
+    f[n++] = JEQ(NR_faccessat2, L_TRAP, 0);
     f[n++] = JEQ(NR_rt_sigprocmask, L_SIG, 0);
     f[n++] = JEQ(NR_prctl, L_PRCTL, 0);
     f[n++] = JEQ(233 /* madvise */, L_MADV, 0);
@@ -1760,8 +1769,14 @@ void aemu_main(u64 *sp) {
     const char *r = env_get(envp, "AEMU64_ROOT");
     if (!r || !r[0] || slen(r) >= sizeof g_root) die("AEMU64_ROOT is not set", "");
     memcpy(g_root, r, slen(r) + 1); g_rootlen = slen(g_root);
+#ifdef AEMU64_QEMU_BUILD
+    g_under_qemu = 1;
+    { struct kstat rs; if (S4(NR_newfstatat, AT_FDCWD, g_root, &rs, 0) == 0) g_host_uid = rs.st_uid; }
+#endif
     if ((r = env_get(envp, "AEMU64_PROPS")) && slen(r) < sizeof g_props) memcpy(g_props, r, slen(r) + 1);
     g_crash = env_get(envp, "AEMU64_CRASH") != 0;
+    g_under_qemu = g_under_qemu || env_get(envp, "AEMU64_UNDER_QEMU") != 0;
+    g_trace_dbg = env_get(envp, "AEMU64_QEMU_TRACE") != 0;
     if ((r = env_get(envp, "AEMU64_INPUT")) && slen(r) < sizeof g_input) memcpy(g_input, r, slen(r) + 1);
     if ((r = env_get(envp, "AEMU64_SDCARD")) && slen(r) < sizeof g_sd) { g_sdlen = slen(r); memcpy(g_sd, r, g_sdlen + 1); }
     if ((r = env_get(envp, "AEMU64_QEMU")) && slen(r) < sizeof g_qemu) memcpy(g_qemu, r, slen(r) + 1);
@@ -1781,7 +1796,16 @@ void aemu_main(u64 *sp) {
     long n = S4(NR_readlinkat, AT_FDCWD, "/proc/self/exe", g_self, sizeof g_self - 1);
     if (n <= 0) die("cannot find myself", "");
     g_self[n] = 0;
-    g_real_uid = (u32)S0(NR_getuid);
+    {
+        const char *hu = env_get(envp, "AEMU64_HOST_UID");
+        u32 u = hu ? (u32)atou(hu) : 0;
+#ifdef AEMU64_QEMU_BUILD
+        if (!g_host_uid) g_host_uid = u ? u : (u32)S0(NR_getuid);
+        g_real_uid = g_host_uid;
+#else
+        g_real_uid = g_host_uid = u ? u : (u32)S0(NR_getuid);
+#endif
+    }
     // a service starts in "/": 8.1 looks for vendor/etc/media_profiles_V1_0.xml by a relative path. Our own exec of a
     // guest program keeps the directory the guest is in.
     { char cw[PATH_MAX]; long cn = S2(NR_getcwd, cw, sizeof cw);
@@ -1932,7 +1956,7 @@ void aemu_main(u64 *sp) {
     }
     if (g_trace) trace_line("start", (u64)is32, 0);
     tramp_init();
-    if (!env_get(envp, "AEMU64_F")) install_filter();
+    if (!env_get(envp, "AEMU64_F") || g_under_qemu) install_filter();   // QEMU re-enter does not keep the emulated filter across exec
 
     // the guest's initial stack: argc, argv, envp (without our variables), auxv
     u64 ne = 0; while (envp[ne]) ne++;

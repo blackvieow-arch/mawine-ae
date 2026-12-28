@@ -3,6 +3,7 @@ package app.aemu.desktop
 import android.content.Context
 import android.content.AssetManager
 import android.net.Uri
+import app.aemu.core.Engine
 import app.aemu.core.ImageStore
 import app.aemu.core.TreeFixer
 import app.aemu.core.VmPaths
@@ -20,12 +21,14 @@ fun main(args: Array<String>) {
     var assetsDir: File? = null
     var doFixup = true
     var file: File? = null
+    var fixupOnlyDir: File? = null
     var i = 0
     while (i < args.size) {
         when (args[i]) {
             "--images-dir" -> { imagesDir = File(args[++i]); }
             "--assets" -> { assetsDir = File(args[++i]); }
             "--no-fixup" -> { doFixup = false }
+            "--fixup-image" -> { fixupOnlyDir = File(args[++i]).absoluteFile; imagesDir = fixupOnlyDir.parentFile; file = fixupOnlyDir }
             "-h", "--help" -> {
                 println("Usage: mawine-import --images-dir DIR --assets DIR [--no-fixup] <firmware-file>")
                 return
@@ -37,7 +40,7 @@ fun main(args: Array<String>) {
     val target = imagesDir?.absoluteFile ?: run { System.err.println("error: --images-dir is required"); kotlin.system.exitProcess(2) }
     val assets = assetsDir?.absoluteFile ?: File(System.getenv("MAWINE_HOME") ?: ".", "assets").absoluteFile
     val fw = file?.absoluteFile ?: run { System.err.println("error: firmware file is required"); kotlin.system.exitProcess(2) }
-    if (!fw.isFile) { System.err.println("error: file not found: $fw"); kotlin.system.exitProcess(2) }
+    if (fixupOnlyDir == null && !fw.isFile) { System.err.println("error: file not found: $fw"); kotlin.system.exitProcess(2) }
     if (!target.isDirectory) target.mkdirs()
     if (!assets.isDirectory) { System.err.println("error: assets dir not found: $assets"); kotlin.system.exitProcess(2) }
 
@@ -57,6 +60,16 @@ fun main(args: Array<String>) {
     val ctx = Context(filesDir = ctxRoot, cacheDir = cache, assets = AssetManager(assets))
 
     try {
+        if (fixupOnlyDir != null) {
+            val id = fixupOnlyDir.name
+            val cur = ImageStore.get(ctx, id) ?: run { System.err.println("error: no image.json in $fixupOnlyDir"); kotlin.system.exitProcess(2) }
+            val eff = cur.effective()
+            ImageStore.save(ctx, eff)
+            TreeFixer(ctx, VmPaths(ctx, eff.id), eff) { msg -> println("LOG $msg"); System.out.flush() }.fixup()
+            println("IMAGE_ID=${eff.id}")
+            println("IMAGE_DIR=${target.absolutePath}/${eff.id}")
+            return
+        }
         val imp = Importer(
             ctx = ctx,
             expectedBytes = fw.length(),
@@ -64,7 +77,9 @@ fun main(args: Array<String>) {
             log = { msg -> println("LOG $msg"); System.out.flush() },
         )
         var img = imp.import(Uri.fromFile(fw), fw.name)
-        // Linux desktop uses the software framebuffer (no GL bridge) and the audio stub.
+        // arm64 images use the native arm64 engine (N64); desktop runs it under qemu-aarch64.
+        // Software framebuffer and audio stub on the desktop.
+        if (img.abi == "arm64-v8a") img = img.copy(engine = Engine.N64)
         img = img.copy(settings = img.settings.copy(gpu = false, hwui = false, audio = false))
         ImageStore.save(ctx, img)
         if (doFixup) {
