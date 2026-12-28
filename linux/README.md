@@ -44,7 +44,7 @@ unshare -Urpfm --propagation unchanged --mount-proc \
 
 ## Запуск из релиза
 
-1. Скачать `mawine-linux-poc-linux-mawine-ae.tar.gz` из
+1. Скачать `mawine-linux-poc-x86_64.tar.gz` из
    [Releases → linux-mawine-ae](https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae).
 2. Распаковать, положить подготовленный образ в `images/<id>/` (или нажать в GUI
    «Добавить образ…» и указать папку с `image.json`).
