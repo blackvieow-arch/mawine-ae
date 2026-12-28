@@ -231,12 +231,15 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_bridge()
         self.refresh_images()
+        self.setAcceptDrops(True)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(90)
 
         QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
+        QShortcut(QKeySequence("F5"), self, activated=self.refresh_images)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_screenshot)
 
     # ------------------------------------------------------------- UI
     def _panel(self):
@@ -281,7 +284,7 @@ class MainWindow(QMainWindow):
         self.refresh_btn = QPushButton("Обновить")
         self.refresh_btn.clicked.connect(self.refresh_images)
         self.add_btn = QPushButton("Добавить образ…")
-        self.add_btn.clicked.connect(self.add_image_dir)
+        self.add_btn.clicked.connect(lambda: self.add_image_dir())
         row.addWidget(self.refresh_btn)
         row.addWidget(self.add_btn)
         ipv.addLayout(row)
@@ -328,7 +331,7 @@ class MainWindow(QMainWindow):
         cv.addLayout(g)
 
         row3 = QHBoxLayout()
-        self.shot_btn = QPushButton("Скриншот…")
+        self.shot_btn = QPushButton("Скриншот… (Ctrl+S)")
         self.shot_btn.clicked.connect(self.save_screenshot)
         self.shot_btn.setEnabled(False)
         row3.addWidget(self.shot_btn)
@@ -398,7 +401,7 @@ class MainWindow(QMainWindow):
             self._on_image_selected(self.image_list.currentItem(), None)
         else:
             self.current_dir = None
-            self.info_label.setText("Нет образов. Нажмите «Добавить образ…» и укажите папку с image.json и root/.")
+            self.info_label.setText("Нет образов. Нажмите «Добавить образ…» или перетащите папку с image.json и root/ в окно.")
             self.start_btn.setEnabled(False)
 
     def _on_image_selected(self, item, _prev):
@@ -423,8 +426,21 @@ class MainWindow(QMainWindow):
             self.info_label.setText(f"Ошибка image.json: {e}")
             self.start_btn.setEnabled(False)
 
-    def add_image_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Выберите папку образа (с image.json)")
+    def dragEnterEvent(self, ev):
+        if any(os.path.isdir(u.toLocalFile()) for u in ev.mimeData().urls()):
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        for u in ev.mimeData().urls():
+            d = u.toLocalFile()
+            if os.path.isdir(d):
+                ev.acceptProposedAction()
+                self.add_image_dir(d)
+                break
+
+    def add_image_dir(self, d=None):
+        if not isinstance(d, str):
+            d = QFileDialog.getExistingDirectory(self, "Выберите папку образа (с image.json)")
         if not d:
             return
         mf = os.path.join(d, "image.json")

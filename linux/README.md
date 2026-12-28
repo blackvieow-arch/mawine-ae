@@ -11,7 +11,7 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
 
 ## Что входит
 
-- `gui.py` — GUI: список образов, запуск/остановка, живой экран, тач мышью, кнопки
+- `gui.py` — GUI: список образов (папку можно добавить кнопкой или перетащить в окно), запуск/остановка, живой экран, тач мышью, кнопки
   Назад/Домой/Недавние/Питание/громкость, скриншоты, журнал.
 - `runner.py` — запуск образа: property-сервер, logd-приёмник, vold/lmkd-заглушки,
   RIL-заглушка (`aemu-ril`), запуск сервисов, `dhd.owners`, сервер ввода.
@@ -20,6 +20,19 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
 - `gueststubs/RilStub.java` — гостевая RIL-заглушка (класс `app.aemu.stub.RilStub`).
 - Бинарники в релизе `linux-mawine-ae`: `bin/qemu-arm` (наш QEMU 8.2.4 x86_64 static PIE),
   `bin/mawine-binderd`, `bin/mawine-run`, `aemu-stubs.jar`.
+
+## CLI (headless)
+
+Можно запускать образ без GUI из `runner.py` (обязательно внутри `unshare` из-за PID namespace):
+
+```bash
+unshare -Urpfm --propagation unchanged --mount-proc \
+  python3 runner.py 5k3e6c --timeout 150 --shot shot.png
+```
+
+`--shot PNG` ждёт `sys.boot_completed`/`dev.bootcomplete`/`boot.sfbootcomplete=1`, сохраняет кадр из `fb0`
+(RGB565 → PNG, только стандартная библиотека) и мягко останавливает ВМ. Без `--shot` раннер просто
+работает `--timeout` секунд (для отладки).
 
 ## Требования
 

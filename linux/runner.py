@@ -469,6 +469,7 @@ class Runner:
         self.input = None
         self.stopping = False
         self.stop_evt = threading.Event()
+        self.booted_evt = threading.Event()
         self.log_cb = None
         self.prop_cb = None
 
@@ -819,6 +820,8 @@ class Runner:
                     self.log("DEAD: " + ", ".join(sorted(dead)))
 
     def on_prop(self, k, v):
+        if k in ("sys.boot_completed", "dev.bootcomplete", "boot.sfbootcomplete") and v == "1":
+            self.booted_evt.set()
         if k in ("sys.boot_completed", "dev.bootcomplete", "boot.sfbootcomplete") or k.startswith("sys."):
             self.log(f"prop {k}={v}")
         if self.prop_cb:
@@ -831,10 +834,40 @@ class Runner:
                 open(os.path.join(d, k), "w").write(v)
             except Exception: pass
 
+def save_fb_png(root, w, h, path):
+    """Save guest RGB565 fb0 as PNG using only the standard library."""
+    import zlib
+    data = open(os.path.join(root, "dev/graphics/fb0"), "rb").read(w * h * 2)
+    if len(data) < w * h * 2:
+        raise RuntimeError("fb0 shorter than expected")
+    px = struct.unpack("<%dH" % (w * h), data)
+    rgb = bytearray(w * h * 3)
+    for i, c in enumerate(px):
+        rgb[i * 3] = ((c >> 11) & 31) * 255 // 31
+        rgb[i * 3 + 1] = ((c >> 5) & 63) * 255 // 63
+        rgb[i * 3 + 2] = (c & 31) * 255 // 31
+    stride = w * 3
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        raw += rgb[y * stride:(y + 1) * stride]
+    def chunk(tag, payload):
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+    png += chunk(b"IEND", b"")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(png)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image", help="image id or directory under images/")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--shot", metavar="PNG", help="save a screenshot after boot_completed and exit")
+    ap.add_argument("--shot-delay", type=float, default=2.0, help="seconds to wait after boot before --shot")
     ap.add_argument("--binder-verbose", action="store_true")
     ap.add_argument("--binderd-verbose", action="store_true")
     ap.add_argument("--check-alive", action="store_true")
@@ -846,7 +879,24 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, sig); signal.signal(signal.SIGTERM, sig)
     try:
-        r.run_boot(timeout=args.timeout)
+        if args.shot:
+            t = threading.Thread(target=lambda: r.run_boot(timeout=args.timeout), daemon=True)
+            t.start()
+            deadline = time.time() + args.timeout
+            while t.is_alive() and not r.booted_evt.is_set() and time.time() < deadline:
+                r.booted_evt.wait(0.2)
+            if r.booted_evt.is_set():
+                time.sleep(args.shot_delay)
+                s = r.meta.get("settings", {})
+                save_fb_png(r.root, int(s.get("width", 540)), int(s.get("height", 960)), args.shot)
+                print(f"[{time.strftime('%H:%M:%S')}] screenshot saved: {args.shot}", flush=True)
+            else:
+                print(f"[{time.strftime('%H:%M:%S')}] boot was not completed before timeout", flush=True)
+                sys.exit(2)
+            r.stop_evt.set()
+            t.join(timeout=8)
+        else:
+            r.run_boot(timeout=args.timeout)
     except KeyboardInterrupt:
         pass
     finally:
