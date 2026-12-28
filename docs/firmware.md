@@ -19,7 +19,7 @@
 | Xiaomi Redmi 1S (HM2014011) | 4.4.2 | MIUI V8 | KK | GPU off, RAM 1024 | ✅ | прошивка полностью работает (проверено до рабочего стола); образ удалён для места, прошивка протестирована |
 | Samsung GT-I9100 (I9100XEKE1) | 2.3.3 | TouchWiz | legacy (2.x) | GPU on, RAM 1024 | 🟡 | грузится до TouchWiz, но binder нестабилен: часть приложений падает или показывает белый экран (legacy GL), звука нет; Settings открывается через меню |
 | Google Nexus 5X (bullhead, MTC20F) | 6.0.1 | AOSP | N64 | GPU off, звук on | ✅ | загружается с первого раза до рабочего стола; **звук работает** (32-битный HAL fmt64 для mediaserver); с GPU on чёрный экран, с GPU off картинка есть, но менее плавно; камера не работает (в будущем возможно фикс) |
-| Samsung SM-G800F (G800FXXU1CQA1) | 6.0.1 | TouchWiz | KK + QEMU 8.2.4 / Linux PoC | GPU off, hwui off | ✅ | Linux Desktop PoC: загрузка до локскрина и `sys.boot_completed=1` за ~45 с, свайп мышью открывает рабочий стол TouchWiz (свой binderd, RIL-заглушка); в APK 0.2.31 — после прогрева dexopt-кэша |
+| Samsung SM-G800F (G800FXXU1CQA1) | 6.0.1 | TouchWiz | KK + QEMU 8.2.4 / Linux PoC | GPU off, hwui off | ✅ | Linux Desktop PoC: полный импорт прошивки (SM-G800F zip импортирован на Linux, метаданные совпали), загрузка до локскрина и `sys.boot_completed=1` за ~45 с, свайп мышью открывает рабочий стол TouchWiz (свой binderd, RIL-заглушка); в APK 0.2.31 — после прогрева dexopt-кэша |
 | Samsung SM-G900F (G900FXXS1CQD1) | 6.0.1 | TouchWiz | KK (32-бит) | GPU on | ❌ | импорт уже с `boot.img`; system_server стартует, но `mediaserver` падает в binder 6.0, `AudioService` висит в `muteMicrophone`. Нужен N64-движок (64-битная прошивка) или новый binderd |
 
 ## Ориентир по апстриму AEmulator

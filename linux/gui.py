@@ -7,6 +7,8 @@ forwards mouse touches and hardware buttons, saves screenshots.
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -30,13 +32,43 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QListWidget,
     QListWidgetItem, QVBoxLayout, QHBoxLayout, QGridLayout, QSplitter,
     QPlainTextEdit, QFileDialog, QMessageBox, QFrame, QSizePolicy,
+    QDialog, QDialogButtonBox, QLineEdit, QFormLayout,
 )
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-IMAGES_DIR = os.path.join(ROOT_DIR, "images")
+DEFAULT_IMAGES_DIR = os.path.join(ROOT_DIR, "images")
 SHOTS_DIR = os.path.join(ROOT_DIR, "screenshots")
+SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
+IMPORT_BIN = os.path.join(ROOT_DIR, "bin", "mawine-import")
 sys.path.insert(0, ROOT_DIR)
 import runner as runner_mod  # noqa: E402
+
+
+def load_settings():
+    data = {"images_dir": DEFAULT_IMAGES_DIR}
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as f:
+            got = json.load(f)
+        if isinstance(got, dict):
+            data.update(got)
+    except Exception:
+        pass
+    return data
+
+
+def save_settings(data):
+    tmp = SETTINGS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+
+
+def resolve_images_dir(settings):
+    p = os.environ.get("MAWINE_IMAGES_DIR") or settings.get("images_dir") or DEFAULT_IMAGES_DIR
+    p = os.path.expanduser(str(p))
+    if not os.path.isabs(p):
+        p = os.path.join(ROOT_DIR, p)
+    return os.path.abspath(p)
 
 
 class Options:
@@ -51,6 +83,126 @@ class Bridge(QObject):
     finished = pyqtSignal()
     error = pyqtSignal(str)
     started = pyqtSignal()
+    importProgress = pyqtSignal(int, str)
+    importDone = pyqtSignal(str)
+    importFailed = pyqtSignal(str)
+
+
+class ImportWorker(threading.Thread):
+    """Runs bin/mawine-import (JVM port of the Android Importer/Analyzer/TreeFixer) in a subprocess."""
+    def __init__(self, images_dir, archive, bridge):
+        super().__init__(daemon=True)
+        self.images_dir = images_dir
+        self.archive = archive
+        self.bridge = bridge
+        self.proc = None
+        self.cancel = False
+
+    def run(self):
+        out = []
+        try:
+            cmd = [IMPORT_BIN, "--images-dir", self.images_dir, self.archive]
+            self.bridge.logLine.emit("Импорт: " + os.path.basename(self.archive))
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                         errors="replace", bufsize=1)
+            image_id = None
+            for raw in self.proc.stdout:
+                line = raw.rstrip("\n")
+                out.append(line)
+                if self.cancel:
+                    try: self.proc.terminate()
+                    except Exception: pass
+                    break
+                if line.startswith("PROGRESS "):
+                    rest = line[len("PROGRESS "):]
+                    pct, _, msg = rest.partition("\t")
+                    try: n = int(pct)
+                    except ValueError: n = 0
+                    self.bridge.importProgress.emit(n, msg)
+                elif line.startswith("LOG "):
+                    self.bridge.logLine.emit("импорт: " + line[4:])
+                elif line.startswith("IMAGE_ID="):
+                    image_id = line.split("=", 1)[1].strip()
+                    self.bridge.importProgress.emit(100, "Готово")
+            rc = self.proc.wait()
+            if rc == 0 and image_id and not self.cancel:
+                self.bridge.importDone.emit(image_id)
+            elif not self.cancel:
+                tail = "\n".join(out[-40:]) or f"mawine-import завершился с кодом {rc}"
+                self.bridge.importFailed.emit(tail)
+        except Exception:
+            if not self.cancel:
+                self.bridge.importFailed.emit(traceback.format_exc())
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, parent, images_dir):
+        super().__init__(parent)
+        self.setWindowTitle("Настройки")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(12)
+        title = QLabel("Настройки mawine-ae Desktop")
+        title.setStyleSheet("font-weight: 700; font-size: 15px;")
+        lay.addWidget(title)
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.edit = QLineEdit(images_dir)
+        self.edit.setPlaceholderText(DEFAULT_IMAGES_DIR)
+        browse = QPushButton("Обзор…")
+        browse.clicked.connect(self._browse)
+        row = QHBoxLayout()
+        row.addWidget(self.edit, 1)
+        row.addWidget(browse)
+        form.addRow("Папка образов и распаковки:", row)
+        lay.addLayout(form)
+        note = QLabel("Сюда распаковываются новые прошивки (ZIP/TAR/TAR.MD5/system.img/…) "
+                      "и отсюда же берутся готовые образы (image.json + root/).")
+        note.setWordWrap(True)
+        note.setObjectName("subtitle")
+        lay.addWidget(note)
+        self.error = QLabel("")
+        self.error.setStyleSheet("color: #ff9d9d;")
+        self.error.setWordWrap(True)
+        lay.addWidget(self.error)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        ok.setText("Сохранить")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def _browse(self):
+        d = QFileDialog.getExistingDirectory(self, "Выберите папку для образов и прошивок",
+                                             os.path.expanduser(self.edit.text().strip() or DEFAULT_IMAGES_DIR))
+        if d:
+            self.edit.setText(d)
+
+    def _accept(self):
+        p = self.edit.text().strip()
+        if not p:
+            self.error.setText("Укажите путь к папке.")
+            return
+        p = os.path.abspath(os.path.expanduser(p))
+        try:
+            os.makedirs(p, exist_ok=True)
+            if not os.path.isdir(p):
+                self.error.setText("Это не папка.")
+                return
+            probe = os.path.join(p, ".mawine-write-test")
+            with open(probe, "w") as f: f.write("ok")
+            os.unlink(probe)
+        except Exception as e:
+            self.error.setText(f"Нет доступа на запись в эту папку: {e}")
+            return
+        self.edit.setText(p)
+        self.accept()
+
+    def path(self):
+        return os.path.abspath(os.path.expanduser(self.edit.text().strip()))
 
 
 class Backend(threading.Thread):
@@ -217,10 +369,18 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("mawine-ae Desktop PoC")
-        self.resize(1120, 780)
+        self.resize(1140, 820)
         self.bridge = Bridge()
         self.backend = None
         self.runner = None
+        self.importer = None
+        self.importing = False
+        self.settings = load_settings()
+        self.images_dir = resolve_images_dir(self.settings)
+        try:
+            os.makedirs(self.images_dir, exist_ok=True)
+        except Exception:
+            pass
         self.current_dir = None
         self.booted = False
         self.start_ts = None
@@ -256,7 +416,7 @@ class MainWindow(QMainWindow):
 
         # left column
         left = QWidget()
-        left.setFixedWidth(330)
+        left.setFixedWidth(340)
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(10)
@@ -276,7 +436,7 @@ class MainWindow(QMainWindow):
         lab.setStyleSheet("font-weight: 700;")
         ipv.addWidget(lab)
         self.image_list = QListWidget()
-        self.image_list.setMinimumHeight(130)
+        self.image_list.setMinimumHeight(110)
         self.image_list.currentItemChanged.connect(self._on_image_selected)
         self.image_list.itemDoubleClicked.connect(lambda _: self.start_vm())
         ipv.addWidget(self.image_list)
@@ -288,6 +448,14 @@ class MainWindow(QMainWindow):
         row.addWidget(self.refresh_btn)
         row.addWidget(self.add_btn)
         ipv.addLayout(row)
+        row_imp = QHBoxLayout()
+        self.import_btn = QPushButton("Импорт прошивки…")
+        self.import_btn.clicked.connect(self.import_firmware)
+        self.settings_btn = QPushButton("Настройки…")
+        self.settings_btn.clicked.connect(self.open_settings)
+        row_imp.addWidget(self.import_btn, 1)
+        row_imp.addWidget(self.settings_btn)
+        ipv.addLayout(row_imp)
         self.info_label = QLabel("")
         self.info_label.setObjectName("info")
         self.info_label.setWordWrap(True)
@@ -344,6 +512,7 @@ class MainWindow(QMainWindow):
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(1200)
+        self.log_view.setMinimumHeight(60)
         lv.addWidget(self.log_view, 1)
         outer.addWidget(left)
 
@@ -364,6 +533,9 @@ class MainWindow(QMainWindow):
         self.bridge.finished.connect(self._on_backend_finished)
         self.bridge.error.connect(self._on_backend_error)
         self.bridge.started.connect(self._on_backend_started)
+        self.bridge.importProgress.connect(self._on_import_progress)
+        self.bridge.importDone.connect(self._on_import_done)
+        self.bridge.importFailed.connect(self._on_import_failed)
 
     # ------------------------------------------------------------- images
     def refresh_images(self):
@@ -371,9 +543,9 @@ class MainWindow(QMainWindow):
         self.image_list.blockSignals(True)
         self.image_list.clear()
         items = []
-        if os.path.isdir(IMAGES_DIR):
-            for name in sorted(os.listdir(IMAGES_DIR)):
-                d = os.path.join(IMAGES_DIR, name)
+        if os.path.isdir(self.images_dir):
+            for name in sorted(os.listdir(self.images_dir)):
+                d = os.path.join(self.images_dir, name)
                 mf = os.path.join(d, "image.json")
                 if not os.path.isfile(mf):
                     continue
@@ -401,7 +573,9 @@ class MainWindow(QMainWindow):
             self._on_image_selected(self.image_list.currentItem(), None)
         else:
             self.current_dir = None
-            self.info_label.setText("Нет образов. Нажмите «Добавить образ…» или перетащите папку с image.json и root/ в окно.")
+            self.info_label.setText(
+                f"Нет образов в папке:\n{self.images_dir}\n\n"
+                "Нажмите «Импортировать прошивку…» или перетащите готовую папку с image.json и root/ в окно.")
             self.start_btn.setEnabled(False)
 
     def _on_image_selected(self, item, _prev):
@@ -420,7 +594,7 @@ class MainWindow(QMainWindow):
                 f"ID: {meta.get('id','?')}\n"
                 f"Экран: {self.img_w}×{self.img_h} · {meta.get('abi','?')}\n"
                 f"Движок: {meta.get('engine','?')} · API {meta.get('api','?')}\n"
-                f"Папка: {d}")
+                f"Папка образов: {self.images_dir}\nОбраз: {d}")
             self.start_btn.setEnabled(True)
         except Exception as e:
             self.info_label.setText(f"Ошибка image.json: {e}")
@@ -454,18 +628,125 @@ class MainWindow(QMainWindow):
         try:
             meta = json.load(open(mf, encoding="utf-8"))
             iid = meta.get("id") or os.path.basename(d.rstrip("/"))
-            os.makedirs(IMAGES_DIR, exist_ok=True)
-            dst = os.path.join(IMAGES_DIR, iid)
+            os.makedirs(self.images_dir, exist_ok=True)
+            dst = os.path.join(self.images_dir, iid)
             if os.path.realpath(dst) != os.path.realpath(d):
                 if os.path.lexists(dst):
                     # already another image with same id
-                    dst = os.path.join(IMAGES_DIR, iid + "_" + time.strftime("%H%M%S"))
+                    dst = os.path.join(self.images_dir, iid + "_" + time.strftime("%H%M%S"))
                 os.symlink(os.path.abspath(d), dst)
             self.current_dir = dst
             self.refresh_images()
             QMessageBox.information(self, "mawine-ae Desktop", f"Образ добавлен: {iid}\n{dst}")
         except Exception as e:
             QMessageBox.warning(self, "mawine-ae Desktop", f"Не удалось добавить образ:\n{e}")
+
+    def open_settings(self):
+        if self.importing or (self.backend is not None and self.backend.is_alive()):
+            return
+        dlg = SettingsDialog(self, self.images_dir)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        p = dlg.path()
+        self.settings["images_dir"] = p
+        try:
+            save_settings(self.settings)
+        except Exception as e:
+            QMessageBox.warning(self, "mawine-ae Desktop", f"Не удалось сохранить настройки:\n{e}")
+            return
+        changed = os.path.realpath(p) != os.path.realpath(self.images_dir)
+        self.images_dir = p
+        try:
+            os.makedirs(self.images_dir, exist_ok=True)
+        except Exception:
+            pass
+        if changed:
+            self.current_dir = None
+            self.refresh_images()
+        self.append_log(f"Папка образов: {self.images_dir}")
+
+    def import_firmware(self):
+        if self.importing or (self.backend is not None and self.backend.is_alive()):
+            return
+        start_dir = "/home/cat/Загрузки" if os.path.isdir("/home/cat/Загрузки") else os.path.expanduser("~/Загрузки")
+        if not os.path.isdir(start_dir):
+            start_dir = os.path.expanduser("~")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Выберите файл прошивки", start_dir,
+            "Прошивки (*.zip *.tar *.md5 *.tar.md5 *.img *.ext4 *.gz *.xz *.bz2 *.7z *.pac *.sin *.rar *.win);;Все файлы (*)")
+        if not path:
+            return
+        if not os.path.isfile(IMPORT_BIN):
+            QMessageBox.critical(self, "mawine-ae Desktop",
+                                 f"Не найден инструмент импорта:\n{IMPORT_BIN}\n\n"
+                                 "Он входит в релизный архив linux-mawine-ae (папка importer/ и bin/mawine-import).")
+            return
+        try:
+            os.makedirs(self.images_dir, exist_ok=True)
+            sz = os.path.getsize(path)
+            free = shutil.disk_usage(self.images_dir).free
+            if free < sz * 2 + 256 * 1024 * 1024:
+                ans = QMessageBox.question(
+                    self, "mawine-ae Desktop",
+                    f"Свободно {free // (1024*1024)} МБ, файл {sz // (1024*1024)} МБ.\n"
+                    "Для распаковки может не хватить места. Продолжить?")
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+        except Exception:
+            pass
+        self.importing = True
+        self.log_view.clear()
+        self.append_log(f"Импорт: {path}")
+        self.append_log(f"Куда: {self.images_dir}")
+        self.badge.setText("Импорт… 0%")
+        self.badge.setProperty("state", "running")
+        self._restyle(self.badge)
+        for w in (self.start_btn, self.stop_btn, self.add_btn, self.import_btn, self.settings_btn,
+                  self.refresh_btn, self.image_list):
+            w.setEnabled(False)
+        self.importer = ImportWorker(self.images_dir, path, self.bridge)
+        self.importer.start()
+
+    def _on_import_progress(self, pct, msg):
+        if not self.importing:
+            return
+        text = f"Импорт… {pct}%"
+        if msg:
+            text += f" · {msg}"
+        if len(text) > 52:
+            text = text[:49] + "…"
+        self.badge.setText(text)
+
+    def _finish_import_ui(self):
+        self.importing = False
+        self.importer = None
+        self.start_btn.setEnabled(bool(self.current_dir))
+        self.stop_btn.setEnabled(False)
+        self.add_btn.setEnabled(True)
+        self.import_btn.setEnabled(True)
+        self.settings_btn.setEnabled(True)
+        self.refresh_btn.setEnabled(True)
+        self.image_list.setEnabled(True)
+
+    def _on_import_done(self, image_id):
+        self._finish_import_ui()
+        self.badge.setText("Импорт завершён")
+        self.badge.setProperty("state", "booted")
+        self._restyle(self.badge)
+        self.current_dir = os.path.join(self.images_dir, image_id)
+        self.refresh_images()
+        self.append_log(f"Прошивка импортирована: {image_id}")
+        QMessageBox.information(self, "mawine-ae Desktop",
+                                f"Прошивка импортирована.\nID: {image_id}\nПапка: {self.current_dir}\n\n"
+                                "Образ добавлен в список — можно запускать.")
+
+    def _on_import_failed(self, text):
+        self._finish_import_ui()
+        self.badge.setText("Ошибка импорта")
+        self.badge.setProperty("state", "")
+        self._restyle(self.badge)
+        self.append_log("ОШИБКА ИМПОРТА:\n" + text)
+        QMessageBox.critical(self, "mawine-ae Desktop", "Не удалось импортировать прошивку:\n" + text[-2500:])
 
     # ------------------------------------------------------------- VM control
     def start_vm(self):
@@ -486,6 +767,8 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(True)
         self.shot_btn.setEnabled(True)
         self.add_btn.setEnabled(False)
+        self.import_btn.setEnabled(False)
+        self.settings_btn.setEnabled(False)
         self.image_list.setEnabled(False)
         self.refresh_btn.setEnabled(False)
         self.backend = Backend(self.current_dir, self.bridge)
@@ -516,6 +799,8 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         self.shot_btn.setEnabled(False)
         self.add_btn.setEnabled(True)
+        self.import_btn.setEnabled(True)
+        self.settings_btn.setEnabled(True)
         self.image_list.setEnabled(True)
         self.refresh_btn.setEnabled(True)
 
@@ -610,6 +895,12 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- close
     def closeEvent(self, ev):
+        if self.importer is not None and self.importer.is_alive():
+            self.importer.cancel = True
+            if self.importer.proc is not None:
+                try: self.importer.proc.terminate()
+                except Exception: pass
+            self.importer.join(timeout=4)
         if self.backend is not None and self.backend.is_alive():
             r = self.backend.runner
             if r is not None:

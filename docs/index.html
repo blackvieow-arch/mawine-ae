@@ -70,8 +70,8 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
       </div>
       <div style="flex:1;min-width:240px">
         <h3>Samsung Galaxy S5 mini (SM-G800F, Android 6.0.1) на Linux-ПК</h3>
-        <p>Запуск старого Android прямо на компьютере: собственный QEMU 8.2.4 x86_64, собственный binder-демон и <b>PyQt6 GUI</b> — выбор образа, запуск, живой экран, тач мышью (свайп разблокирует локскрин до рабочего стола), кнопки устройства, скриншоты и журнал.</p>
-        <p style="margin-top:8px">Загрузка до локскрина и <code>sys.boot_completed=1</code> за ~45 секунд, свайп мышью открывает рабочий стол TouchWiz. Требуется Linux x86_64 с Python 3 и PyQt6; образы Android в архив не входят.</p>
+        <p>Запуск старого Android прямо на компьютере: собственный QEMU 8.2.4 x86_64, собственный binder-демон и <b>PyQt6 GUI</b> — <b>импорт прошивок</b> (ZIP/TAR/TAR.MD5/system.img/PAC/…), настройки с выбором папки для распаковки, запуск, живой экран, тач мышью (свайп разблокирует локскрин до рабочего стола), кнопки устройства, скриншоты и журнал.</p>
+        <p style="margin-top:8px">Загрузка до локскрина и <code>sys.boot_completed=1</code> за ~45 секунд, свайп мышью открывает рабочий стол TouchWiz. Требуется Linux x86_64, Python 3 + PyQt6 и Java 17+ для импортёра; образы Android в архив не входят.</p>
         <p style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">
           <a class="btn primary" href="https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae">Скачать Linux PoC</a>
           <a class="btn" href="https://github.com/blackvieow-arch/mawine-ae/tree/main/linux">Исходники и инструкция</a>
@@ -89,7 +89,7 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
     <div class="card"><h3>Nexus 4 · AOSP 4.4.4</h3><p>Рабочий стол и приложения.</p></div>
     <div class="card"><h3>Xiaomi Redmi 1S · MIUI 8 (4.4.2)</h3><p>Работает полностью.</p></div>
     <div class="card"><h3>Samsung GT-I9100 · TouchWiz 2.3.3</h3><p>Грузится; binder нестабилен, часть окон белая, без звука.</p></div>
-    <div class="card"><h3>Samsung SM-G800F · TouchWiz 6.0.1</h3><p>Linux Desktop PoC: локскрин, <code>sys.boot_completed=1</code> за ~45 с, свайп мышью открывает рабочий стол TouchWiz; собственный QEMU и binderd. В APK — новый движок в разработке.</p></div>
+    <div class="card"><h3>Samsung SM-G800F · TouchWiz 6.0.1</h3><p>Linux Desktop PoC: полный импорт прошивок (ZIP/TAR/TAR.MD5/system.img/…), настройки папки распаковки, локскрин, <code>sys.boot_completed=1</code> за ~45 с, свайп мышью открывает рабочий стол TouchWiz; собственный QEMU и binderd. В APK — новый движок в разработке.</p></div>
     <div class="card"><h3>Другие прошивки</h3><p>Таблица проверенных прошивок и настроек — в <a href="https://github.com/blackvieow-arch/mawine-ae/blob/main/docs/firmware.md">docs/firmware.md</a>.</p></div>
   </div>
 </section>

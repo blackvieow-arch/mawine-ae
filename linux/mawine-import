@@ -1,0 +1,7 @@
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+JAVA="${MAWINE_JAVA:-}"
+if [ -z "$JAVA" ]; then
+  if [ -x /home/cat/retrodroid-deps/jdk21/bin/java ]; then JAVA=/home/cat/retrodroid-deps/jdk21/bin/java; else JAVA=java; fi
+fi
+exec "$JAVA" -Xmx2g -cp "$DIR/importer/mawine-import.jar:$DIR/importer/lib/*" app.aemu.desktop.MainKt --assets "$DIR/importer/assets" "$@"

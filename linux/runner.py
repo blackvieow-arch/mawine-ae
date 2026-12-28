@@ -9,6 +9,21 @@ QEMU = os.path.join(BIN, "qemu-arm")
 RUNWRAP = os.path.join(BIN, "mawine-run")
 BINDERD = os.environ.get("MAWINE_BINDERD", os.path.join(BIN, "mawine-binderd"))
 
+
+def default_images_dir():
+    """Configured images/firmware directory (settings.json, env override, or ./images)."""
+    p = os.environ.get("MAWINE_IMAGES_DIR")
+    if not p:
+        try:
+            with open(os.path.join(ROOT_DIR, "settings.json"), encoding="utf-8") as f:
+                p = json.load(f).get("images_dir")
+        except Exception:
+            p = None
+    p = os.path.expanduser(str(p or os.path.join(ROOT_DIR, "images")))
+    if not os.path.isabs(p):
+        p = os.path.join(ROOT_DIR, p)
+    return os.path.abspath(p)
+
 # ------------------------------------------------------------------ props (v1)
 class PropAreaV1:
     SIZE = 131072
@@ -866,13 +881,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image", help="image id or directory under images/")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--images-dir", help="directory with images (default: settings.json / ./images)")
     ap.add_argument("--shot", metavar="PNG", help="save a screenshot after boot_completed and exit")
     ap.add_argument("--shot-delay", type=float, default=2.0, help="seconds to wait after boot before --shot")
     ap.add_argument("--binder-verbose", action="store_true")
     ap.add_argument("--binderd-verbose", action="store_true")
     ap.add_argument("--check-alive", action="store_true")
     args = ap.parse_args()
-    d = args.image if os.path.isdir(args.image) else os.path.join(ROOT_DIR, "images", args.image)
+    imgs = os.path.abspath(os.path.expanduser(args.images_dir)) if args.images_dir else default_images_dir()
+    d = args.image if os.path.isdir(args.image) else os.path.join(imgs, args.image)
     r = Runner(d, args)
     def sig(signum, frame):
         r.stopping = True
