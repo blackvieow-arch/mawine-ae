@@ -64,11 +64,14 @@ footer{border-top:1px solid var(--line);color:var(--mut);text-align:center;font-
   <h2>🆕 Linux Desktop PoC</h2>
   <div class="card">
     <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center">
-      <img src="assets/linux-s5mini.png" alt="Samsung Galaxy S5 mini (Android 6.0.1) на Linux" width="190" style="border-radius:14px;border:1px solid var(--line);max-width:100%;height:auto">
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <img src="assets/linux-s5mini.png" alt="Samsung Galaxy S5 mini (Android 6.0.1) на Linux — локскрин" width="170" style="border-radius:14px;border:1px solid var(--line);max-width:100%;height:auto">
+        <img src="assets/linux-s5mini-launcher.png" alt="Samsung Galaxy S5 mini — рабочий стол TouchWiz после свайпа" width="170" style="border-radius:14px;border:1px solid var(--line);max-width:100%;height:auto">
+      </div>
       <div style="flex:1;min-width:240px">
         <h3>Samsung Galaxy S5 mini (SM-G800F, Android 6.0.1) на Linux-ПК</h3>
-        <p>Запуск старого Android прямо на компьютере: собственный QEMU 8.2.4 x86_64, собственный binder-демон и <b>PyQt6 GUI</b> — выбор образа, запуск, живой экран, тач мышью, кнопки устройства, скриншоты и журнал.</p>
-        <p style="margin-top:8px">Загрузка до локскрина и <code>sys.boot_completed=1</code> за ~45 секунд. Требуется Linux x86_64 с Python 3 и PyQt6; образы Android в архив не входят.</p>
+        <p>Запуск старого Android прямо на компьютере: собственный QEMU 8.2.4 x86_64, собственный binder-демон и <b>PyQt6 GUI</b> — выбор образа, запуск, живой экран, тач мышью (свайп разблокирует локскрин до рабочего стола), кнопки устройства, скриншоты и журнал.</p>
+        <p style="margin-top:8px">Загрузка до локскрина и <code>sys.boot_completed=1</code> за ~45 секунд, свайп мышью открывает рабочий стол TouchWiz. Требуется Linux x86_64 с Python 3 и PyQt6; образы Android в архив не входят.</p>
         <p style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px">
           <a class="btn primary" href="https://github.com/blackvieow-arch/mawine-ae/releases/tag/linux-mawine-ae">Скачать Linux PoC</a>
           <a class="btn" href="https://github.com/blackvieow-arch/mawine-ae/tree/main/linux">Исходники и инструкция</a>
