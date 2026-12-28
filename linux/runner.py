@@ -396,7 +396,8 @@ class InputServer(threading.Thread):
             try: c.close()
             except Exception: pass
     def _ev(self, typ, code, value):
-        t=time.time(); sec=int(t); usec=int((t-sec)*1000000)
+        # guest InputReader compares event times with its own uptime -> monotonic, not epoch
+        t=time.monotonic(); sec=int(t); usec=int((t-sec)*1000000)
         return struct.pack('<iiHHi', sec, usec, typ, code, value)
     def _send(self, data):
         if not data: return

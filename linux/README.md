@@ -5,7 +5,7 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
 
 **Статус:** PoC работает — Samsung Galaxy S5 mini (SM-G800F, Android 6.0.1, TouchWiz)
 загружается на Linux до экрана блокировки за ~45 секунд, `sys.boot_completed=1`,
-работает ввод мышью и кнопками, снимается скриншот.
+работает ввод мышью (тап и свайп — разблокировка до рабочего стола), кнопки устройства, снимается скриншот.
 
 ![S5 mini на Linux](https://raw.githubusercontent.com/blackvieow-arch/mawine-ae/main/docs/assets/linux-s5mini.png)
 
@@ -15,7 +15,7 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
   Назад/Домой/Недавние/Питание/громкость, скриншоты, журнал.
 - `runner.py` — запуск образа: property-сервер, logd-приёмник, vold/lmkd-заглушки,
   RIL-заглушка (`aemu-ril`), запуск сервисов, `dhd.owners`, сервер ввода.
-- `mawine-desktop` — лаунчер (автоматически заходит в `unshare -Urpfm --mount-proc`).
+- `mawine-desktop` — лаунчер (автоматически заходит в `unshare -Urpfm --propagation unchanged --mount-proc`).
 - `binderd/` — исходник своего binder-демона под протокол `sb00` (QEMU `guest_binder`).
 - `gueststubs/RilStub.java` — гостевая RIL-заглушка (класс `app.aemu.stub.RilStub`).
 - Бинарники в релизе `linux-mawine-ae`: `bin/qemu-arm` (наш QEMU 8.2.4 x86_64 static PIE),
@@ -41,7 +41,7 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
 ./mawine-desktop
 ```
 
-Лаунчер сам выполняет `unshare -Urpfm --mount-proc`: без отдельного PID namespace
+Лаунчер сам выполняет `unshare -Urpfm --propagation unchanged --mount-proc`: без отдельного PID namespace
 bionic в Android 4.4–6 хранит tid владельца мьютекса в 16 битах и зависает, когда
 PID процессов на хосте превышают 65535.
 
@@ -57,6 +57,7 @@ PID процессов на хосте превышают 65535.
 - Samsung SM-G800F (S5 mini), Android 6.0.1 TouchWiz: локскрин, `sys.boot_completed=1`
   за ~43–47 с, SystemUI/Launcher, RIL-заглушка (`telephony connected`).
 - GUI end-to-end: запуск из GUI, получение кадра, определение загрузки, остановка.
+- Тач-ввод: свайп по локскрину разблокирует S5 mini до рабочего стола (TouchWiz Launcher).
 
 ## Ограничения PoC
 
