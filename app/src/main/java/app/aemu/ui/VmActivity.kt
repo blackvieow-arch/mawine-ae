@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Lan
@@ -50,6 +51,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import android.content.Intent
+import android.graphics.RectF
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
@@ -154,6 +156,11 @@ class VmActivity : ComponentActivity() {
     private val grabThread by lazy { android.os.HandlerThread("frame-grab").apply { start() } }
     private var grabScratch: android.graphics.Bitmap? = null
     private lateinit var box: FrameLayout
+    private var skin: app.aemu.core.SkinTheme? = null
+    private var skinView: SkinLayerView? = null
+    private var bootPlayer: android.media.MediaPlayer? = null
+    private var bootMusicName by mutableStateOf("")
+    private var bootMusicPlaying by mutableStateOf(false)
     private var state by mutableStateOf(GuestVm.State.STOPPED)
     /** the guest's notification LED and where the guest screen starts (the LED sits just above it) */
     private var led by mutableStateOf<app.aemu.core.Lights.Led?>(null)
@@ -196,6 +203,7 @@ class VmActivity : ComponentActivity() {
             else GuestVm(applicationContext, img).also { it.recoveryMode = intent.getBooleanExtra(EXTRA_RECOVERY, false); VmHost.vm = it }
         vm.onPower = { reboot, reason -> runOnUiThread { if (reboot) rebootVm(reason == "recovery") else stopVm() } }
         val s = vm.settings
+        skin = if (s.theme.isNotBlank()) runCatching { app.aemu.core.SkinTheme.load(this, s.theme) }.getOrNull() else null
         showLed = s.showLed
         if (s.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -212,7 +220,9 @@ class VmActivity : ComponentActivity() {
         guest = GuestScreen(this, gw, gh).apply {
             input = vm.input
             fb = if (vm.recoveryMode) app.aemu.core.RecoveryImage.fb(vm.paths) else vm.paths.fb
-            if (vm.recoveryMode) pages = 2
+            // two pages: legacy 32-bit framebuffers (and recovery) draw into two pages and flip between them;
+            // GuestScreen follows whichever page changed last
+            pages = 2
         }
         // 5.0+ renders through the standalone glserverd into fb0 (see GuestVm.glUp), shown like the software path
         val useBridge = vm.engine == Engine.KK && s.gpu && !vm.recoveryMode && vm.img.api < 21
@@ -225,6 +235,11 @@ class VmActivity : ComponentActivity() {
         box.addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
         box.addView(guest, FrameLayout.LayoutParams(-1, -1))
         root.addView(box, FrameLayout.LayoutParams(0, 0))
+        skin?.let { th ->
+            val sv = SkinLayerView(this, th).apply { onKey = { k, down -> skinKey(k, down) } }
+            skinView = sv
+            root.addView(sv, FrameLayout.LayoutParams(-1, -1))
+        }
         val overlay = ComposeView(this).apply { setContent { AemuTheme(forceDark = true) { Overlay() } } }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -245,16 +260,42 @@ class VmActivity : ComponentActivity() {
             val aw = r - l
             val ah = b - t - navPx - safeTop - safeBottom
             if (aw <= 0 || ah <= 0) return@addOnLayoutChangeListener
+            val th = skin
+            val lp = box.layoutParams as FrameLayout.LayoutParams
+            if (th != null) {
+                // the phone frame fits the available area; the guest screen goes exactly into its screen window
+                val bw = th.bitmap.width.toFloat(); val bh = th.bitmap.height.toFloat()
+                val scale = minOf(aw / bw, ah / bh)
+                val fw = bw * scale; val fh = bh * scale
+                val fl = (aw - fw) / 2f
+                val ft = safeTop + (ah - fh) / 2f
+                val fr = RectF(fl, ft, fl + fw, ft + fh)
+                val sr = RectF(
+                    fl + fw * th.screen.left, ft + fh * th.screen.top,
+                    fl + fw * th.screen.right, ft + fh * th.screen.bottom,
+                )
+                skinView?.frameRect = fr
+                val w = sr.width().toInt().coerceAtLeast(1)
+                val h = sr.height().toInt().coerceAtLeast(1)
+                val left = sr.left.toInt(); val top = sr.top.toInt()
+                if (guestTopPx != top) guestTopPx = top
+                if (lp.width != w || lp.height != h || lp.leftMargin != left || lp.topMargin != top || lp.gravity != (Gravity.TOP or Gravity.START)) {
+                    lp.width = w; lp.height = h
+                    lp.gravity = Gravity.TOP or Gravity.START
+                    lp.leftMargin = left; lp.topMargin = top
+                    v.post { box.layoutParams = lp }
+                }
+                return@addOnLayoutChangeListener
+            }
             val scale = minOf(aw.toFloat() / gw, ah.toFloat() / gh)
             val w = (gw * scale).toInt()
             val h = (gh * scale).toInt()
-            val lp = box.layoutParams as FrameLayout.LayoutParams
             val top = safeTop + (ah - h) / 2
             if (guestTopPx != top) guestTopPx = top
-            if (lp.width != w || lp.height != h || lp.topMargin != top) {
+            if (lp.width != w || lp.height != h || lp.topMargin != top || lp.leftMargin != 0 || lp.gravity != (Gravity.CENTER_HORIZONTAL or Gravity.TOP)) {
                 lp.width = w; lp.height = h
                 lp.gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-                lp.topMargin = top
+                lp.leftMargin = 0; lp.topMargin = top
                 v.post { box.layoutParams = lp }
             }
         }
@@ -262,7 +303,15 @@ class VmActivity : ComponentActivity() {
         vm.onFrame = { guest.rings++; guest.poke() }
         state = vm.state
         logLines.addAll(vm.lines().takeLast(200))
-        vm.onState { st -> runOnUiThread { state = st } }
+        vm.onState { st -> runOnUiThread {
+            state = st
+            if (st == GuestVm.State.PREPARING || st == GuestVm.State.BOOTING) {
+                if (bootPlayer == null) startBootMusic()
+            } else if (st == GuestVm.State.RUNNING || st == GuestVm.State.FAILED || st == GuestVm.State.STOPPED) {
+                stopBootMusic()
+            }
+        } }
+        if (state == GuestVm.State.PREPARING || state == GuestVm.State.BOOTING) startBootMusic()
         vm.mic.onPermissionNeeded = { runOnUiThread { askMic.launch(android.Manifest.permission.RECORD_AUDIO) } }
         vm.camera.onPermissionNeeded = { runOnUiThread { askCamera.launch(android.Manifest.permission.CAMERA) } }
         led = vm.lights.current
@@ -343,6 +392,37 @@ class VmActivity : ComponentActivity() {
         else -> null
     }
 
+    /** Pixel format published by QEMU guest_fb.c: 0 RGB565, 1 RGBA/RGBX_8888, 2 BGRA_8888. */
+    private fun fbFormat(): Int {
+        return runCatching {
+            val f = java.io.File(vm.paths.bin, "fb.info")
+            if (!f.isFile || f.length() < 16) 0 else {
+                val b = f.readBytes()
+                val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                if (bb.int != 0x4e494246) 0 else { bb.int; bb.int }
+            }
+        }.getOrDefault(0)
+    }
+
+    /** A button drawn on the phone skin: its name from the `.aetheme` `skinKeys` becomes a guest key event. */
+    private fun skinKey(name: String, down: Boolean) {
+        val code = when (name.lowercase()) {
+            "home", "center_home" -> InputService.KEY_HOME
+            "back" -> InputService.KEY_BACK
+            "menu" -> InputService.KEY_MENU
+            "search" -> InputService.KEY_SEARCH
+            "center" -> InputService.KEY_CENTER
+            "call" -> 231
+            "end_call", "endcall", "hangup" -> 236
+            "volup", "volume_up" -> InputService.KEY_VOLUMEUP
+            "voldown", "volume_down" -> InputService.KEY_VOLUMEDOWN
+            "power" -> InputService.KEY_POWER
+            "recents", "app_switch" -> InputService.KEY_APPSELECT
+            else -> return
+        }
+        vm.input.key(code, down)
+    }
+
     override fun onResume() {
         super.onResume()
         if (::vm.isInitialized) vm.sensors.resume(true)
@@ -354,12 +434,55 @@ class VmActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopBootMusic()
         vnc?.stop(); vnc = null
         recorder?.let { r -> thread { r.stop() } }; recorder = null
         if (::guest.isInitialized) guest.stop()
         shellRx?.let { runCatching { unregisterReceiver(it) } }
         super.onDestroy()
     }
+
+    /** Optional background music while the guest boots (settings.bootMusic content URI). */
+    private fun startBootMusic() {
+        if (bootPlayer != null) return
+        if (!::vm.isInitialized) return
+        val uriStr = vm.settings.bootMusic
+        if (uriStr.isBlank()) return
+        bootMusicName = musicNameOf(uriStr)
+        runCatching {
+            val mp = android.media.MediaPlayer()
+            bootPlayer = mp
+            mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            mp.setDataSource(this, android.net.Uri.parse(uriStr))
+            mp.isLooping = true
+            mp.setOnPreparedListener { p ->
+                if (state == GuestVm.State.PREPARING || state == GuestVm.State.BOOTING) {
+                    runCatching { p.start(); bootMusicPlaying = true }
+                }
+            }
+            mp.setOnCompletionListener { }
+            mp.setOnErrorListener { _, _, _ -> true }
+            mp.prepareAsync()
+        }.onFailure { stopBootMusic() }
+    }
+
+    private fun stopBootMusic() {
+        val p = bootPlayer ?: return
+        bootPlayer = null
+        bootMusicPlaying = false
+        runCatching { p.stop() }; runCatching { p.release() }
+    }
+
+    private fun musicNameOf(uriStr: String): String = runCatching {
+        val u = android.net.Uri.parse(uriStr)
+        var name: String? = null
+        contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0)
+        }
+        name ?: u.lastPathSegment ?: "audio"
+    }.getOrDefault("audio")
 
     private fun stopVm() {
         thread {
@@ -372,7 +495,7 @@ class VmActivity : ComponentActivity() {
         }
     }
 
-    private enum class Dlg { NONE, SMS, CALL, BATTERY, SCRIPTS, ADB, DEVICE, HOST_APPS }
+    private enum class Dlg { NONE, SMS, CALL, BATTERY, SENSORS, SCRIPTS, ADB, DEVICE, HOST_APPS }
 
     // position of the floating menu button, kept across launches
     private val uiPrefs by lazy { getSharedPreferences("vm_ui", MODE_PRIVATE) }
@@ -903,6 +1026,96 @@ class VmActivity : ComponentActivity() {
             }) { Text(stringResource(R.string.m_reset)) } })
     }
 
+    private fun sensorTitle(type: Int): Int = when (type) {
+        android.hardware.Sensor.TYPE_ACCELEROMETER -> R.string.m_sensor_accel
+        android.hardware.Sensor.TYPE_MAGNETIC_FIELD -> R.string.m_sensor_magnetic
+        android.hardware.Sensor.TYPE_GYROSCOPE -> R.string.m_sensor_gyro
+        android.hardware.Sensor.TYPE_LIGHT -> R.string.m_sensor_light
+        android.hardware.Sensor.TYPE_PRESSURE -> R.string.m_sensor_pressure
+        android.hardware.Sensor.TYPE_PROXIMITY -> R.string.m_sensor_proximity
+        android.hardware.Sensor.TYPE_RELATIVE_HUMIDITY -> R.string.m_sensor_humidity
+        else -> R.string.m_sensor_temperature
+    }
+
+    private fun sensorUnit(type: Int): String = when (type) {
+        android.hardware.Sensor.TYPE_ACCELEROMETER -> "m/s²"
+        android.hardware.Sensor.TYPE_MAGNETIC_FIELD -> "µT"
+        android.hardware.Sensor.TYPE_GYROSCOPE -> "rad/s"
+        android.hardware.Sensor.TYPE_LIGHT -> "lx"
+        android.hardware.Sensor.TYPE_PRESSURE -> "hPa"
+        android.hardware.Sensor.TYPE_PROXIMITY -> "cm"
+        android.hardware.Sensor.TYPE_RELATIVE_HUMIDITY -> "%"
+        else -> "°C"
+    }
+
+    private fun sensorNumber(f: Float): String {
+        val r = Math.round(f * 100f) / 100f
+        return if (r == r.toInt().toFloat()) r.toInt().toString() else r.toString()
+    }
+
+    @Composable
+    private fun SensorsDialog(onDone: () -> Unit) {
+        fun editText(t: String) = t.filter { it.isDigit() || it == '-' || it == '.' || it == ',' }.take(7)
+        fun parse(s: String) = s.replace(',', '.').toFloatOrNull() ?: 0f
+        var edits by remember {
+            mutableStateOf(app.aemu.core.Sensors.ALL.map { d ->
+                val cur = vm.sensors.current(d.type)
+                SensorEdit(d, vm.sensors.hasOverride(d.type), sensorNumber(cur.getOrElse(0) { 0f }), sensorNumber(cur.getOrElse(1) { 0f }), sensorNumber(cur.getOrElse(2) { 0f }))
+            })
+        }
+        AlertDialog(onDismissRequest = onDone,
+            title = { Text(stringResource(R.string.m_sensors)) },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.m_sensors_hint), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    edits.forEachIndexed { idx, e ->
+                        val unit = sensorUnit(e.desc.type)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(sensorTitle(e.desc.type)), style = MaterialTheme.typography.titleSmall)
+                                    if (!vm.sensors.hasHostSensor(e.desc.type))
+                                        Text(stringResource(R.string.m_sensor_no_host), style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(e.on, { on -> edits = edits.mapIndexed { i, x -> if (i == idx) x.copy(on = on) else x } })
+                            }
+                            if (e.on) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(e.a, { v -> edits = edits.mapIndexed { i, x -> if (i == idx) x.copy(a = editText(v)) else x } },
+                                        label = { Text(if (e.desc.axes >= 2) "X, $unit" else unit, maxLines = 1) },
+                                        singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    if (e.desc.axes >= 2) {
+                                        OutlinedTextField(e.b, { v -> edits = edits.mapIndexed { i, x -> if (i == idx) x.copy(b = editText(v)) else x } },
+                                            label = { Text("Y, $unit", maxLines = 1) },
+                                            singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                        OutlinedTextField(e.c, { v -> edits = edits.mapIndexed { i, x -> if (i == idx) x.copy(c = editText(v)) else x } },
+                                            label = { Text("Z, $unit", maxLines = 1) },
+                                            singleLine = true, textStyle = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = {
+                for (e in edits) {
+                    if (e.on) vm.sensors.setOverride(e.desc.type, floatArrayOf(parse(e.a), parse(e.b), parse(e.c)))
+                    else vm.sensors.clearOverride(e.desc.type)
+                }
+                onDone()
+            }) { Text(stringResource(R.string.m_apply)) } },
+            dismissButton = { OutlinedButton(onClick = {
+                vm.sensors.clearOverrides()
+                onDone()
+            }) { Text(stringResource(R.string.m_reset)) } })
+    }
+
+    private data class SensorEdit(val desc: app.aemu.core.Sensors.Desc, val on: Boolean, val a: String, val b: String, val c: String)
+
     private var autoRetried = false
     private fun rebootVm(recovery: Boolean = false, autoRetry: Boolean = false) {
         val id = vm.img.id
@@ -941,7 +1154,7 @@ class VmActivity : ComponentActivity() {
         val running = state == GuestVm.State.RUNNING && !vm.recoveryMode
         var seconds by remember { mutableStateOf(0L) }
         var frames by remember { mutableStateOf(0L) }
-        LaunchedEffect(Unit) { while (true) { if (vm.recoveryMode) guest.format = vm.recoveryFormat else if (vm.engine == app.aemu.core.Engine.N64) guest.format = 1; seconds = vm.bootSeconds(); frames = if (vm.glInApp) dev.lk.m7sense.GlBridge.frames() else guest.rings; delay(500) } }
+        LaunchedEffect(Unit) { while (true) { if (vm.recoveryMode) guest.format = vm.recoveryFormat else if (vm.engine == app.aemu.core.Engine.N64) guest.format = 1 else guest.format = fbFormat(); seconds = vm.bootSeconds(); frames = if (vm.glInApp) dev.lk.m7sense.GlBridge.frames() else guest.rings; delay(500) } }
         // как только гость начал рисовать — карточку убираем, остаётся маленький индикатор
         val drawing = frames > 30
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1023,6 +1236,8 @@ class VmActivity : ComponentActivity() {
                             enabled = running, onClick = { menu = false; dialog = Dlg.CALL })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_battery)) }, leadingIcon = { Icon(Icons.Rounded.BatteryStd, null) },
                             enabled = running, onClick = { menu = false; dialog = Dlg.BATTERY })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.m_sensors)) }, leadingIcon = { Icon(Icons.Rounded.Sensors, null) },
+                            enabled = running, onClick = { menu = false; dialog = Dlg.SENSORS })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_scripts)) }, leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
                             enabled = running, onClick = { menu = false; dialog = Dlg.SCRIPTS })
                         DropdownMenuItem(text = { Text(stringResource(R.string.m_install_apk)) }, leadingIcon = { Icon(Icons.Rounded.InstallMobile, null) },
@@ -1062,6 +1277,7 @@ class VmActivity : ComponentActivity() {
                 Dlg.SMS -> SmsDialog { dialog = Dlg.NONE }
                 Dlg.CALL -> CallDialog { dialog = Dlg.NONE }
                 Dlg.BATTERY -> BatteryDialog { dialog = Dlg.NONE }
+                Dlg.SENSORS -> SensorsDialog { dialog = Dlg.NONE }
                 Dlg.SCRIPTS -> ScriptsDialog { dialog = Dlg.NONE }
                 Dlg.ADB -> AdbDialog { dialog = Dlg.NONE }
                 Dlg.DEVICE -> DeviceDialog { dialog = Dlg.NONE }
@@ -1238,6 +1454,11 @@ class VmActivity : ComponentActivity() {
                         else -> "…"
                     }
                     Text(phase, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (bootMusicPlaying && bootMusicName.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("🎵 " + bootMusicName, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (vm.img.bootCount == 0 && state == GuestVm.State.BOOTING) {
                         Spacer(Modifier.height(6.dp))
                         Text(stringResource(R.string.first_boot_hint),

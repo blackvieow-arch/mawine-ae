@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
@@ -58,9 +59,28 @@ private val RAM_STEPS = listOf(0, 256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6
 private const val RAM_CUSTOM_MIN = 128
 private const val RAM_CUSTOM_MAX = 16384
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -> Unit) {
     var s by remember { mutableStateOf(img.settings) }
+    val skinCtx = androidx.compose.ui.platform.LocalContext.current
+    var themes by remember { mutableStateOf(app.aemu.core.SkinTheme.list(skinCtx)) }
+    var musicName by remember { mutableStateOf(uriDisplayName(skinCtx, s.bootMusic)) }
+    val pickMusic = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { skinCtx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            s = s.copy(bootMusic = uri.toString())
+            musicName = uriDisplayName(skinCtx, uri.toString())
+        }
+    }
+    val pickSkin = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val id = runCatching { app.aemu.core.SkinTheme.import(skinCtx, uri) }.getOrNull()
+            if (id != null) { themes = app.aemu.core.SkinTheme.list(skinCtx); s = s.copy(theme = id) }
+        }
+    }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -95,6 +115,25 @@ fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -
                 }
                 Text(stringResource(R.string.vs_screen_hint), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+
+            Text(stringResource(R.string.vs_skin), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.vs_skin_sub), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                androidx.compose.material3.FilterChip(selected = s.theme.isEmpty(), onClick = { s = s.copy(theme = "") },
+                    label = { Text(stringResource(R.string.vs_skin_none)) })
+                themes.forEach { id ->
+                    androidx.compose.material3.FilterChip(selected = s.theme == id, onClick = { s = s.copy(theme = id) },
+                        label = { Text(id.removeSuffix(".aetheme")) })
+                }
+                androidx.compose.material3.FilterChip(selected = false, onClick = { pickSkin.launch(arrayOf("*/*")) },
+                    label = { Text(stringResource(R.string.vs_skin_pick)) })
             }
             Spacer(Modifier.height(16.dp))
 
@@ -176,7 +215,47 @@ fun SettingsSheet(img: GuestImage, onDismiss: () -> Unit, onSave: (VmSettings) -
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             )
 
+            Text(stringResource(R.string.vs_cpu), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.vs_cpu_sub), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(app.aemu.core.CpuInfo.topologySummary(), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+            val allCpu = app.aemu.core.CpuInfo.allMask
+            val selCpu = if (s.cpuMask == 0L) allCpu else (s.cpuMask and allCpu)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                app.aemu.core.CpuInfo.cores.forEach { c ->
+                    val bit = 1L shl c.id
+                    androidx.compose.material3.FilterChip(
+                        selected = (selCpu and bit) != 0L,
+                        onClick = {
+                            val next = selCpu xor bit
+                            if (next != 0L) s = s.copy(cpuMask = if (next == allCpu) 0L else next)
+                        },
+                        label = { Text("CPU${c.id} " + app.aemu.core.CpuInfo.freqLabel(c.maxKhz)) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            Text(stringResource(R.string.vs_boot_music), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.vs_boot_music_sub), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                androidx.compose.material3.FilterChip(
+                    selected = s.bootMusic.isNotBlank(),
+                    onClick = { pickMusic.launch(arrayOf("audio/*")) },
+                    label = { Text(if (musicName.isNotBlank()) "🎵 " + musicName.take(32) else stringResource(R.string.vs_boot_music_pick)) },
+                )
+                if (s.bootMusic.isNotBlank()) {
+                    androidx.compose.material3.FilterChip(selected = false, onClick = { s = s.copy(bootMusic = ""); musicName = "" },
+                        label = { Text(stringResource(R.string.vs_boot_music_clear)) })
+                }
+            }
             Spacer(Modifier.height(8.dp))
+
             Text(stringResource(R.string.vs_radio_title), style = MaterialTheme.typography.titleMedium)
             Toggle(stringResource(R.string.vs_radio), stringResource(R.string.vs_radio_sub), s.radio) { s = s.copy(radio = it) }
             if (s.radio) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -254,6 +333,18 @@ internal fun Toggle(title: String, sub: String, on: Boolean, set: (Boolean) -> U
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+private fun uriDisplayName(ctx: android.content.Context, uri: String): String {
+    if (uri.isBlank()) return ""
+    return runCatching {
+        val u = android.net.Uri.parse(uri)
+        var name: String? = null
+        ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0)
+        }
+        name ?: u.lastPathSegment ?: "audio"
+    }.getOrDefault("audio")
 }
 
 @Composable

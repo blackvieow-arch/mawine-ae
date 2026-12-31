@@ -38,6 +38,10 @@
     <string name="vs_screen">Guest screen</string>
     <string name="vs_fixed_2x">Android 2.x uses a fixed 480×800 screen at 240 dpi.</string>
     <string name="vs_screen_hint">A smaller screen makes the system faster.</string>
+    <string name="vs_skin">Phone skin</string>
+    <string name="vs_skin_sub">Frame around the screen with buttons on the phone body (.aetheme themes).</string>
+    <string name="vs_skin_none">No skin</string>
+    <string name="vs_skin_pick">Load .aetheme…</string>
     <string name="vs_perf">Performance</string>
     <string name="vs_gpu">Phone GPU</string>
     <string name="vs_audio">Sound</string>
@@ -130,6 +134,13 @@
     <string name="vs_sim_sub">Off: the guest sees "No SIM" (no calls, SMS or mobile data).</string>
     <string name="vs_carrier_code">Operator MCCMNC</string>
     <string name="vs_carrier_name">Operator name</string>
+    <string name="vs_cpu">CPU cores</string>
+    <string name="vs_cpu_sub">Cores the emulator may use for this image (tap to toggle). Fewer cores = less heat and battery, often slower boot.</string>
+    <string name="vs_boot_music">Music while booting</string>
+    <string name="vs_boot_music_sub">Plays in the app while this image boots, stops when Android is ready.</string>
+    <string name="vs_boot_music_pick">Choose track…</string>
+    <string name="vs_boot_music_clear">Remove</string>
+
     <string name="vs_radio_title">Radio</string>
     <string name="vs_radio">Emulate radio module</string>
     <string name="vs_radio_sub">Telephony, IMEI and signal. Off: the firmware behaves like a Wi-Fi tablet</string>
@@ -156,6 +167,17 @@
     <string name="m_script_duration">Seconds</string>
     <string name="m_script_save">Save</string>
     <string name="m_battery">Battery</string>
+    <string name="m_sensors">Sensors</string>
+    <string name="m_sensors_hint">Host sensor values are passed to the guest. The switch overrides a value manually in the running VM.</string>
+    <string name="m_sensor_no_host">not present on phone</string>
+    <string name="m_sensor_accel">Accelerometer</string>
+    <string name="m_sensor_magnetic">Magnetic field</string>
+    <string name="m_sensor_gyro">Gyroscope</string>
+    <string name="m_sensor_light">Light</string>
+    <string name="m_sensor_pressure">Pressure</string>
+    <string name="m_sensor_proximity">Proximity</string>
+    <string name="m_sensor_humidity">Humidity</string>
+    <string name="m_sensor_temperature">Ambient temperature</string>
     <string name="m_screenshot">Screenshot</string>
     <string name="m_settings">Open Android settings</string>
     <string name="m_reboot">Reboot</string>

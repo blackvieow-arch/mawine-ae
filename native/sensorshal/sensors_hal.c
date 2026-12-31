@@ -1,13 +1,16 @@
 /*
- * sensors.default.so — sensors HAL of AEmulator for Android 2.3–7.x: an accelerometer fed by the phone.
+ * sensors.default.so — sensors HAL of AEmulator for Android 2.3–7.x: accelerometer, magnetic field, gyroscope,
+ * light, pressure, proximity, humidity and ambient temperature fed by the phone (or set manually in the app).
  *
- * The host writes fixed 16-byte records into the FIFO /dev/aemu_sensors: int32 type, float x, y, z (the phone's own
- * accelerometer, m/s²). poll() turns them into sensors_event_t while the guest has the sensor activated.
+ * The host writes fixed 16-byte records into the FIFO /dev/aemu_sensors: int32 type (Android sensor type id),
+ * float x, y, z. For scalar sensors only x is used (y = z = 0). poll() turns records of active sensors into
+ * sensors_event_t while the guest has them activated.
  *
- * On 32-bit ARM the layouts used here are identical from 2.3 to 7.1: sensor_t is 68 bytes (the 4.4/5.0 fields
- * fifo*, stringType, requiredPermission, maxDelay, flags took the place of the old reserved words) and
- * sensors_event_t is 104 bytes. The device API version is chosen from ro.build.version.sdk: 0.1 up to 4.3,
- * 1.1 on 4.4, 1.3 from 5.0 (SensorService of 7.x refuses 1.0 devices).
+ * On 32-bit ARM the layouts used here are identical from 2.3 to 7.1: sensor_t is 68 bytes and sensors_event_t is
+ * 104 bytes. On LP64 sensor_t is 104 bytes (maxDelay and flags are 64-bit longs there), and the HIDL wrapper walks
+ * the list with that stride; getting it wrong makes it read pointers from integer fields and crash. The device API version is
+ * chosen from ro.build.version.sdk: 0.1 up to 4.3, 1.1 on 4.4, 1.3 from 5.0 (SensorService of 7.x refuses 1.0
+ * devices).
  */
 #include <stdint.h>
 
@@ -24,6 +27,15 @@ extern int nanosleep(const struct timespec_ *a, struct timespec_ *b);
 #define O_RDWR 2
 #define O_CLOEXEC 02000000
 #define EXPORT __attribute__((visibility("default")))
+
+/* ARM bionic exports no __aeabi_memclr8 on older releases; clang emits it for zeroing loops. */
+#if defined(__arm__)
+EXPORT void *__aeabi_memclr8(void *dst, unsigned long n) {
+    volatile unsigned char *p = (volatile unsigned char *)dst;
+    while (n--) *p++ = 0;
+    return dst;
+}
+#endif
 
 struct hw_module;
 struct hw_device;
@@ -50,7 +62,7 @@ struct sensor_t {
     int32_t minDelay;
     uint32_t fifoReservedEventCount, fifoMaxEventCount;
     const char *stringType, *requiredPermission;
-    long maxDelay;          /* 64-bit wide on LP64 */
+    long maxDelay;          /* 64-bit wide on LP64: sensor_t is 96 bytes on 32-bit and 104 on 64-bit */
     unsigned long flags;
     void *reserved[2];
 };
@@ -60,6 +72,8 @@ struct sensors_event_t {
     float data[16];
     uint32_t flags, reserved1[3];
 };
+typedef char sensor_t_size_check[(sizeof(struct sensor_t) == (sizeof(void *) == 8 ? 104 : 68)) ? 1 : -1];
+typedef char sensors_event_t_size_check[(sizeof(struct sensors_event_t) == 104) ? 1 : -1];
 struct sensors_module {
     struct hw_module common;
     int (*get_sensors_list)(struct sensors_module *m, const struct sensor_t **list);
@@ -82,26 +96,81 @@ struct poll_device {
     void *reserved[5];
     /* ours */
     int fd;
-    int active;
-    int flush_pending;
+    uint32_t active_mask;
+    int flush_queue[8];
+    int flush_count;
     int mi_layout;
 };
 
 #define HARDWARE_MODULE_TAG 0x484d4f44
 #define HARDWARE_DEVICE_TAG 0x48574454
-#define SENSOR_TYPE_ACCELEROMETER 1
 #define SENSOR_TYPE_META_DATA 0
+#define SENSOR_TYPE_ACCELEROMETER 1
+#define SENSOR_TYPE_MAGNETIC_FIELD 2
+#define SENSOR_TYPE_GYROSCOPE 4
+#define SENSOR_TYPE_LIGHT 5
+#define SENSOR_TYPE_PRESSURE 6
+#define SENSOR_TYPE_PROXIMITY 8
+#define SENSOR_TYPE_RELATIVE_HUMIDITY 12
+#define SENSOR_TYPE_AMBIENT_TEMPERATURE 13
 #define META_DATA_FLUSH_COMPLETE 1
-#define HANDLE_ACCEL 1
 #define GRAVITY 9.80665f
 
-static const struct sensor_t sensors[] = { {
-    .name = "AEmulator 3-axis Accelerometer", .vendor = "AEmulator", .version = 1, .handle = HANDLE_ACCEL,
-    .type = SENSOR_TYPE_ACCELEROMETER, .maxRange = 4.0f * GRAVITY, .resolution = 1.0f / 4096.0f, .power = 0.2f,
-    .minDelay = 10000, .stringType = "android.sensor.accelerometer", .maxDelay = 1000000, .flags = 0,
-} };
+static const struct sensor_t sensors[] = {
+    {
+        .name = "AEmulator 3-axis Accelerometer", .vendor = "AEmulator", .version = 1, .handle = 1,
+        .type = SENSOR_TYPE_ACCELEROMETER, .maxRange = 4.0f * GRAVITY, .resolution = 1.0f / 4096.0f, .power = 0.2f,
+        .minDelay = 10000, .stringType = "android.sensor.accelerometer", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator 3-axis Magnetic Field", .vendor = "AEmulator", .version = 1, .handle = 2,
+        .type = SENSOR_TYPE_MAGNETIC_FIELD, .maxRange = 2000.0f, .resolution = 0.1f, .power = 0.2f,
+        .minDelay = 10000, .stringType = "android.sensor.magnetic_field", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator 3-axis Gyroscope", .vendor = "AEmulator", .version = 1, .handle = 4,
+        .type = SENSOR_TYPE_GYROSCOPE, .maxRange = 34.9f, .resolution = 0.001f, .power = 0.5f,
+        .minDelay = 10000, .stringType = "android.sensor.gyroscope", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator Light", .vendor = "AEmulator", .version = 1, .handle = 5,
+        .type = SENSOR_TYPE_LIGHT, .maxRange = 65535.0f, .resolution = 1.0f, .power = 0.1f,
+        .minDelay = 10000, .stringType = "android.sensor.light", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator Pressure", .vendor = "AEmulator", .version = 1, .handle = 6,
+        .type = SENSOR_TYPE_PRESSURE, .maxRange = 1100.0f, .resolution = 0.01f, .power = 0.1f,
+        .minDelay = 10000, .stringType = "android.sensor.pressure", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator Proximity", .vendor = "AEmulator", .version = 1, .handle = 8,
+        .type = SENSOR_TYPE_PROXIMITY, .maxRange = 5.0f, .resolution = 1.0f, .power = 0.1f,
+        .minDelay = 10000, .stringType = "android.sensor.proximity", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator Humidity", .vendor = "AEmulator", .version = 1, .handle = 12,
+        .type = SENSOR_TYPE_RELATIVE_HUMIDITY, .maxRange = 100.0f, .resolution = 0.1f, .power = 0.2f,
+        .minDelay = 10000, .stringType = "android.sensor.relative_humidity", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+    {
+        .name = "AEmulator Ambient Temperature", .vendor = "AEmulator", .version = 1, .handle = 13,
+        .type = SENSOR_TYPE_AMBIENT_TEMPERATURE, .maxRange = 100.0f, .resolution = 0.1f, .power = 0.2f,
+        .minDelay = 10000, .stringType = "android.sensor.ambient_temperature", .requiredPermission = "", .maxDelay = 1000000, .flags = 0,
+    },
+};
 
-static int get_list(struct sensors_module *m, const struct sensor_t **list) { (void)m; *list = sensors; return 1; }
+#define SENSOR_COUNT ((int)(sizeof(sensors) / sizeof(sensors[0])))
+
+static int index_for_handle(int handle) {
+    for (int i = 0; i < SENSOR_COUNT; i++) if (sensors[i].handle == handle) return i;
+    return -1;
+}
+static int index_for_type(int type) {
+    for (int i = 0; i < SENSOR_COUNT; i++) if (sensors[i].type == type) return i;
+    return -1;
+}
+
+static int get_list(struct sensors_module *m, const struct sensor_t **list) { (void)m; *list = sensors; return SENSOR_COUNT; }
 
 static int64_t now_ns(void) {
     struct timespec_ t;
@@ -109,31 +178,42 @@ static int64_t now_ns(void) {
     return (int64_t)t.sec * 1000000000LL + t.nsec;
 }
 
-static int dev_activate(struct poll_device *d, int handle, int en) { if (handle == HANDLE_ACCEL) d->active = en; return 0; }
-static int dev_set_delay(struct poll_device *d, int handle, int64_t ns) { (void)d; (void)handle; (void)ns; return 0; }
-static int dev_batch(struct poll_device *d, int handle, int flags, int64_t p, int64_t t) { (void)d; (void)handle; (void)flags; (void)p; (void)t; return 0; }
+static int dev_activate(struct poll_device *d, int handle, int en) {
+    int i = index_for_handle(handle);
+    if (i < 0) return -22;
+    if (en) d->active_mask |= (1u << i); else d->active_mask &= ~(1u << i);
+    return 0;
+}
+static int dev_set_delay(struct poll_device *d, int handle, int64_t ns) { (void)d; (void)ns; return index_for_handle(handle) >= 0 ? 0 : -22; }
+static int dev_batch(struct poll_device *d, int handle, int flags, int64_t p, int64_t t) { (void)d; (void)flags; (void)p; (void)t; return index_for_handle(handle) >= 0 ? 0 : -22; }
+static int flush_enqueue(struct poll_device *d, int handle) {
+    if (index_for_handle(handle) < 0) return -22;
+    if (d->flush_count >= (int)(sizeof(d->flush_queue) / sizeof(d->flush_queue[0]))) return -12;
+    d->flush_queue[d->flush_count++] = handle;
+    return 0;
+}
 static int dev_flush(struct poll_device *d, int handle) {
     if (d->mi_layout) return 0;   /* a vendor call sits in this slot there */
-    if (handle != HANDLE_ACCEL) return -22;
-    d->flush_pending++;
-    return 0;
+    return flush_enqueue(d, handle);
 }
 static int dev_vendor(struct poll_device *d, int a, int b) { (void)d; (void)a; (void)b; return 0; }
 static int dev_batch_mi(struct poll_device *d, int handle, int flags, int64_t p, int64_t t) { (void)handle; (void)flags; (void)p; (void)t; d->mi_layout = 1; return 0; }
-static int dev_flush_mi(struct poll_device *d, int handle) { d->mi_layout = 1; if (handle != HANDLE_ACCEL) return -22; d->flush_pending++; return 0; }
+static int dev_flush_mi(struct poll_device *d, int handle) { d->mi_layout = 1; return flush_enqueue(d, handle); }
 static int dev_inject(struct poll_device *d, const struct sensors_event_t *e) { (void)d; (void)e; return -38; }
 
 static int dev_poll(struct poll_device *d, struct sensors_event_t *out, int count) {
     if (count <= 0) return 0;
     for (;;) {
-        if (d->flush_pending > 0) {
-            d->flush_pending--;
+        if (d->flush_count > 0) {
+            int handle = d->flush_queue[0];
+            for (int i = 1; i < d->flush_count; i++) d->flush_queue[i - 1] = d->flush_queue[i];
+            d->flush_count--;
             struct sensors_event_t *e = out;
             for (unsigned i = 0; i < sizeof(*e) / 4; i++) ((uint32_t *)e)[i] = 0;
             e->version = 3; /* META_DATA_VERSION */
             e->type = SENSOR_TYPE_META_DATA;
             ((int32_t *)e->data)[0] = META_DATA_FLUSH_COMPLETE; /* meta_data.what */
-            ((int32_t *)e->data)[1] = HANDLE_ACCEL;             /* meta_data.sensor */
+            ((int32_t *)e->data)[1] = handle;                   /* meta_data.sensor */
             return 1;
         }
         int32_t rec[4];
@@ -144,12 +224,13 @@ static int dev_poll(struct poll_device *d, struct sensors_event_t *out, int coun
             nanosleep(&ts, 0);
             continue;
         }
-        if (!d->active || rec[0] != SENSOR_TYPE_ACCELEROMETER) continue;
+        int idx = index_for_type(rec[0]);
+        if (idx < 0 || !(d->active_mask & (1u << idx))) continue;
         struct sensors_event_t *e = out;
         for (unsigned i = 0; i < sizeof(*e) / 4; i++) ((uint32_t *)e)[i] = 0;
         e->version = (int32_t)sizeof(*e);
-        e->sensor = HANDLE_ACCEL;
-        e->type = SENSOR_TYPE_ACCELEROMETER;
+        e->sensor = sensors[idx].handle;
+        e->type = rec[0];
         e->timestamp = now_ns();
         e->data[0] = *(float *)&rec[1];
         e->data[1] = *(float *)&rec[2];
@@ -189,6 +270,7 @@ static int sensors_open(const struct hw_module *m, const char *id, struct hw_dev
     d->vendor58 = dev_vendor;
     d->batch_mi = dev_batch_mi;
     d->flush_mi = dev_flush_mi;
+    d->fd = -1;
     /* O_RDWR: no EOF when the host has not started writing yet */
     d->fd = open("/dev/aemu_sensors", O_RDWR | O_CLOEXEC);
     *out = &d->common;

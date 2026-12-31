@@ -37,6 +37,10 @@
     <string name="vs_screen">Экран гостя</string>
     <string name="vs_fixed_2x">Для Android 2.x экран фиксирован: 480×800, 240 dpi.</string>
     <string name="vs_screen_hint">Чем меньше экран — тем быстрее работает система.</string>
+    <string name="vs_skin">Скин телефона</string>
+    <string name="vs_skin_sub">Корпус вокруг экрана с кнопками на нём (темы .aetheme).</string>
+    <string name="vs_skin_none">Без скина</string>
+    <string name="vs_skin_pick">Загрузить .aetheme…</string>
     <string name="vs_perf">Производительность</string>
     <string name="vs_gpu">GPU телефона</string>
     <string name="vs_audio">Звук</string>
@@ -129,6 +133,13 @@
     <string name="vs_sim_sub">Выкл: гость видит «Нет SIM» (без звонков, SMS и мобильного интернета).</string>
     <string name="vs_carrier_code">Оператор MCCMNC</string>
     <string name="vs_carrier_name">Имя оператора</string>
+    <string name="vs_cpu">Ядра CPU</string>
+    <string name="vs_cpu_sub">Ядра, которые эмулятор может использовать для этого образа (нажмите, чтобы выбрать). Меньше ядер — меньше нагрев и расход, но загрузка часто медленнее.</string>
+    <string name="vs_boot_music">Музыка при загрузке</string>
+    <string name="vs_boot_music_sub">Играет в приложении, пока образ загружается; выключается, когда Android готов.</string>
+    <string name="vs_boot_music_pick">Выбрать трек…</string>
+    <string name="vs_boot_music_clear">Убрать</string>
+
     <string name="vs_radio_title">Радио</string>
     <string name="vs_radio">Эмуляция радиомодуля</string>
     <string name="vs_radio_sub">Телефония, IMEI и сеть. Выкл.: прошивка ведёт себя как Wi-Fi планшет</string>
@@ -155,6 +166,17 @@
     <string name="m_script_duration">Секунд</string>
     <string name="m_script_save">Сохранить</string>
     <string name="m_battery">Батарея</string>
+    <string name="m_sensors">Сенсоры</string>
+    <string name="m_sensors_hint">Значения датчиков телефона передаются в гостя. Переключатель подменяет значение вручную в работающей ВМ.</string>
+    <string name="m_sensor_no_host">нет на телефоне</string>
+    <string name="m_sensor_accel">Акселерометр</string>
+    <string name="m_sensor_magnetic">Магнитное поле</string>
+    <string name="m_sensor_gyro">Гироскоп</string>
+    <string name="m_sensor_light">Освещённость</string>
+    <string name="m_sensor_pressure">Давление</string>
+    <string name="m_sensor_proximity">Приближение</string>
+    <string name="m_sensor_humidity">Влажность</string>
+    <string name="m_sensor_temperature">Температура среды</string>
     <string name="m_screenshot">Скриншот</string>
     <string name="m_settings">Открыть настройки Android</string>
     <string name="m_reboot">Перезагрузка</string>

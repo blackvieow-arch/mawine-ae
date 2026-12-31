@@ -32,8 +32,12 @@ class GuestRunner(
 
     val engine: Engine get() = img.engine
     val kernel: Kernel64 get() = Kernel64.forApi(img.api)
+    /** our own QEMU 8.2.4 translator (guest_binder inside qemu); used for every 32-bit KK guest when bundled */
+    private val newArmTranslator: Boolean get() = engine == Engine.KK && paths.nativeBin("libqemu_aemuplus_arm.so").canExecute()
+
     val qemu: File get() = paths.nativeBin(when {
         engine == Engine.N64 -> kernel.runner
+        newArmTranslator -> "libqemu_aemuplus_arm.so"
         Engine.usesSenses(img) -> Engine.SENSES_QEMU
         else -> engine.qemu
     })
@@ -43,7 +47,7 @@ class GuestRunner(
         val prog = argv.first()
         val host = File(paths.root, prog.removePrefix("/")).absolutePath
         val cmd = ArrayList<String>()
-        if (engine == Engine.N64) return listOf(qemu.absolutePath, prog) + argv
+        if (engine == Engine.N64) return withAffinity(listOf(qemu.absolutePath, prog) + argv)
         val props = propsFile ?: paths.props
         if (runner.canExecute() && props.isFile) {
             cmd += runner.absolutePath; cmd += props.absolutePath; cmd += "30"
@@ -51,7 +55,7 @@ class GuestRunner(
         if (img.settings.native32 && CpuInfo.hasAArch32) {
             cmd += host
             cmd += argv.drop(1)
-            return cmd
+            return withAffinity(cmd)
         }
         cmd += qemu.absolutePath
         cmd += listOf("-L", paths.root.absolutePath, "-0", prog)
@@ -63,7 +67,16 @@ class GuestRunner(
         cmd += userTokens.filterNot(::isEnvToken)
         cmd += host
         cmd += argv.drop(1)
-        return cmd
+        return withAffinity(cmd)
+    }
+
+    /** Restrict guest processes to the CPU cores chosen in settings (0 = all cores) via toybox taskset. */
+    private fun withAffinity(cmd: List<String>): List<String> {
+        val mask = img.settings.cpuMask and CpuInfo.allMask
+        if (mask == 0L) return cmd
+        val ts = File("/system/bin/taskset")
+        if (!ts.canExecute()) return cmd
+        return listOf(ts.absolutePath, java.lang.Long.toHexString(mask)) + cmd
     }
 
     /**
@@ -164,6 +177,8 @@ class GuestRunner(
         e["DHD_IN_W"] = s.width.toString()
         e["DHD_IN_H"] = s.height.toString()
         e["DHD_FB_HZ"] = s.fbHz.toString()
+        // QEMU guest_fb.c publishes the actual pixel format chosen by FBIOPUT_VSCREENINFO here
+        e["GUEST_FB_INFO"] = File(paths.bin, "fb.info").absolutePath
         e["DHD_OWNERS"] = paths.owners.absolutePath
         e["DHD_NET_LOG"] = File(paths.bin, "net.log").absolutePath
         e["DHD_ASHMEM_LOG"] = File(paths.bin, "ashmem.log").absolutePath
@@ -208,6 +223,18 @@ class GuestRunner(
         }
         for (t in userTokens.filter(::isEnvToken)) e[t.substringBefore('=')] = t.substringAfter('=')
         e.putAll(extra)
+        if (newArmTranslator) {
+            // QEMU 8.2.4 (guest_binder/fb/input/net) reads GUEST_*; keep the stand's DHD_* names as they are
+            for ((k, v) in e.entries.toList()) {
+                if (k.startsWith("DHD_") && !k.startsWith("DHD_ENV_") && !k.startsWith("DHD_SOCK_"))
+                    e.putIfAbsent("GUEST_" + k.removePrefix("DHD_"), v)
+            }
+            if (img.api >= 3) {
+                e.putIfAbsent("GUEST_PATH_TOPDIRS", "1")
+                e.putIfAbsent("GUEST_THUMB_ODD_PC", "1")
+            }
+            if (img.api < 19) { e.putIfAbsent("GUEST_FB_PAGES", "2") }
+        }
         return e
     }
 

@@ -10,6 +10,74 @@ import runner as rm
 BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bin')
 
 
+
+def apex_standin(root, log=lambda m: None):
+    import zipfile
+    apex = os.path.join(root, 'apex'); parked_dir = os.path.join(root, 'system/.aemu-parked')
+    out = os.path.join(apex, '.aemu-apexes')
+    if os.path.isfile(out) and os.path.getsize(out) > 0: return
+    try: names = sorted(n for n in os.listdir(parked_dir) if n.endswith('.apex') or n.endswith('.capex'))
+    except Exception: return
+    lines = []; seen = set()
+    def varint(b, i):
+        v = 0; sh = 0
+        while i < len(b):
+            c = b[i]; i += 1; v |= (c & 0x7f) << sh; sh += 7
+            if not (c & 0x80): break
+        return v, i
+    for fn in names:
+        try:
+            with zipfile.ZipFile(os.path.join(parked_dir, fn)) as z:
+                b = z.read('apex_manifest.pb')
+            i = 0; name = None; ver = 1
+            while i < len(b):
+                tag, i = varint(b, i)
+                wt = tag & 7; fld = tag >> 3
+                if wt == 0:
+                    v, i = varint(b, i)
+                    if fld == 2: ver = v
+                elif wt == 2:
+                    ln, i = varint(b, i)
+                    if fld == 1 and i + ln <= len(b): name = b[i:i+ln].decode('utf-8', 'replace')
+                    i += ln
+                elif wt == 1: i += 8
+                elif wt == 5: i += 4
+                else: break
+            if not name or name in seen: continue
+            if not os.path.isfile(os.path.join(apex, name, 'apex_manifest.pb')): continue
+            seen.add(name)
+            was = '/' + fn.replace('#', '/')
+            lines.append(f"{name}\t/system/.aemu-parked/{fn}\t{was}\t{ver}\n")
+        except Exception: pass
+    try:
+        os.makedirs(apex, exist_ok=True)
+        open(out, 'w').writelines(lines)
+        log(f'apex stand-in: {len(seen)} modules')
+    except Exception as e: log(f'apex stand-in: {e}')
+
+
+def vendor_rc_services(root):
+    import shlex, re
+    out = []
+    seen = set()
+    dirs = [os.path.join(root, x) for x in ('vendor/etc/init', 'odm/etc/init', 'product/etc/init')]
+    for d in dirs:
+        if not os.path.isdir(d): continue
+        for fn in sorted(os.listdir(d)):
+            if not fn.endswith('.rc'): continue
+            try: lines = open(os.path.join(d, fn), errors='replace').read().splitlines()
+            except Exception: continue
+            for l in lines:
+                m = re.match(r'^\s*service\s+(\S+)\s+(\S+)(.*)$', l)
+                if not m: continue
+                name, prog, rest = m.groups()
+                if name in seen: continue
+                if not os.path.exists(os.path.join(root, prog.lstrip('/'))): continue
+                try: args = shlex.split(rest)
+                except Exception: args = rest.split()
+                seen.add(name); out.append((name, [prog] + args))
+    return out
+
 class N64Runner:
     def __init__(self, img_dir, opts):
         self.dir = img_dir
@@ -63,7 +131,7 @@ class N64Runner:
             'ro.treble.enabled': 'false', 'bpf.progs_loaded': '1', 'ro.product.first_api_level': '27',
             'debug.stagefright.c2inputsurface': '1', 'ro.vendor.api_level': '27', 'ro.apex.updatable': 'false',
             'dalvik.vm.jdwp-provider': 'none', 'ro.property_service.version': '2',
-            'persist.zygote.app_data_isolation': 'false', 'pm.dexopt.first-boot': 'extract', 'pm.dexopt.boot': 'extract',
+            'persist.zygote.app_data_isolation': 'false', 'pm.dexopt.first-boot': 'extract', 'pm.dexopt.boot': 'extract', 'ro.hw_timeout_multiplier': '10',
             'ro.frp.pst': '', 'debug.renderengine.backend': 'gles', 'service.sf.prime_shader_cache': '0',
             'ro.cp_system_other_odex': '0', 'init.svc.mdnsd_netbpfload': 'stopped',
             'ro.hardware.sound_trigger.primary': 'aemu', 'dalvik.vm.dex2oat-threads': '2',
@@ -123,9 +191,16 @@ class N64Runner:
         lf = open(logp, 'wb')
         env = self._env(extra) if not raw else {'PATH': '/system/bin'}
         cmd = argv if raw else [self.qemu, '-L', self.root, self.aemu, argv[0]] + argv
-        p = subprocess.Popen(cmd, env=env, cwd=self.run, stdin=subprocess.DEVNULL,
-                             stdout=lf, stderr=subprocess.STDOUT,
-                             preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+        # zygote/system_server are forked through Android's FileDescriptorAllowlist: a host log-file path is not
+        # allowed there, /dev/null is; all guest logs still come through the logd socket
+        if name == 'zygote':
+            p = subprocess.Popen(cmd, env=env, cwd=self.run, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+        else:
+            p = subprocess.Popen(cmd, env=env, cwd=self.run, stdin=subprocess.DEVNULL,
+                                 stdout=lf, stderr=subprocess.STDOUT,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
         with self._lock: self.procs[name] = (p, lf, logp)
         self.log(f'· {name} started pid={p.pid}')
         return p
@@ -222,6 +297,8 @@ class N64Runner:
         self._spawn_binder('vndbinderd', '/dev/socket/vndbinderd')
         time.sleep(0.4)
         self._prep_linker()
+        if self._guest_exists(['/apex/com.android.art/bin/artd']):
+            self._spawn('artd', ['/apex/com.android.art/bin/artd'])
         for svc in self.meta.get('services', []):
             if self.stop_evt.is_set(): break
             nm = svc['name']; argv = svc.get('argv') or []
@@ -232,7 +309,9 @@ class N64Runner:
                 self._stub('aemu-vold', 'VoldStub', 'userstart')
             if nm == 'zygote':
                 self._stub('aemu-net', 'NetStub')
+                apex_standin(self.root, self.log)
                 self._stub('aemu-apex', 'ApexStub')
+                self._stub('aemu-standin', 'StandIn', 'android.hardware.power.IPower/default')
             if not self._guest_exists(argv):
                 self.log(f'· {nm}: {argv[0]} missing, skipping'); continue
             try:
@@ -247,6 +326,20 @@ class N64Runner:
             if svc.get('uid', 0) != 0:
                 extra['UID'] = f"{svc.get('uid', 0)},{svc.get('gid', svc.get('uid', 0))}"
             self._spawn(nm, argv, extra)
+            if nm == 'hwservicemanager':
+                for vn, vargv in vendor_rc_services(self.root):
+                    if vn in self.procs: continue
+                    try:
+                        with open(os.path.join(self.root, vargv[0].lstrip('/')), 'rb') as f: hh = f.read(5)
+                        if len(hh) == 5 and hh[0] == 0x7f and hh[4] == 2:
+                            x = {}
+                            lp=[]
+                            if 'audio' in vn or 'audio' in vargv[0]:
+                                if os.path.isdir(os.path.join(self.root,'vendor/lib64/aemu-audio')): lp.append('/vendor/lib64/aemu-audio')
+                            elif os.path.isdir(os.path.join(self.root,'vendor/lib64/aemu-vndk')): lp.append('/vendor/lib64/aemu-vndk')
+                            if lp: x['AEMU64_LIBPATH']=':'.join(lp)
+                            self._spawn(vn, vargv, x)
+                    except Exception: pass
             try:
                 a = self._open_area(); a.put(f'init.svc.{nm}', 'running'); a.close()
             except Exception: pass
@@ -263,7 +356,18 @@ class N64Runner:
             except Exception: pass
 
     def run_boot(self, timeout=None):
+        try:
+            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+            want = 65536 if hard in (resource.RLIM_INFINITY, -1) else min(hard, 65536)
+            if soft != resource.RLIM_INFINITY and soft < want:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+        except Exception:
+            pass
         self._prepare()
+        try:
+            self.logd = rm.LogdSink(self.root, os.path.join(self.root, 'dev/log')); self.logd.start()
+        except Exception:
+            self.logd = None
         self.prop = rm.PropServer(os.path.join(self.root, 'dev/socket/property_service'), self._open_area(), on_set=self._on_set)
         self.prop.start()
         self.input = rm.InputServer(os.path.join(self.root, 'dev/socket/aemu_input'))
@@ -286,6 +390,9 @@ class N64Runner:
 
     def cleanup(self):
         self.stopping = True
+        try:
+            if getattr(self, 'logd', None): self.logd.stop()
+        except Exception: pass
         try:
             if self.prop: self.prop.stop()
         except Exception: pass

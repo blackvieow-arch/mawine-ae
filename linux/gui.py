@@ -400,6 +400,9 @@ class MainWindow(QMainWindow):
         self.last_frame = None
         self.img_w = 540
         self.img_h = 960
+        self._fb_hashes = [None, None]
+        self._fb_page = 0
+        self._fb_geom = None
 
         self._build_ui()
         self._connect_bridge()
@@ -892,21 +895,60 @@ class MainWindow(QMainWindow):
             self.badge.setText(f"Запуск… {int(time.time() - self.start_ts)} с")
         fb = os.path.join(r.root, "dev/graphics/fb0")
         try:
-            if getattr(r, "n64", False):
-                need = self.img_w * self.img_h * 4
-                with open(fb, "rb") as f:
-                    data = f.read(need)
-                if len(data) == need and any(data):
-                    img = QImage(data, self.img_w, self.img_h, self.img_w * 4, QImage.Format.Format_RGBA8888).copy()
-                    self.last_frame = img
-                    self.screen.set_frame(img, self.img_w, self.img_h)
+            # QEMU guest_fb.c publishes the actual pixel format chosen by the guest (fb.info);
+            # without it keep the old defaults: N64 = RGBA8888, others = RGB565.
+            bpp, fmt, stride = (4, 1, self.img_w * 4) if getattr(r, "n64", False) else (2, 0, self.img_w * 2)
+            try:
+                import struct
+                with open(os.path.join(r.root, "dev/graphics/fb.info"), "rb") as f:
+                    b = f.read(16)
+                if len(b) == 16:
+                    magic, ibpp, ifmt, istride = struct.unpack("<4I", b)
+                    if magic == 0x4e494246 and ibpp in (16, 32):
+                        bpp = ibpp // 8; fmt = ifmt; stride = istride or self.img_w * bpp
+            except Exception:
+                pass
+            page_sz = stride * self.img_h
+            geom = (bpp, fmt, stride)
+            if geom != self._fb_geom:
+                self._fb_geom = geom; self._fb_hashes = [None, None]; self._fb_page = 0
+            with open(fb, "rb") as f:
+                data = f.read(page_sz * 2)
+            if len(data) < page_sz:
+                return
+            n_pages = len(data) // page_sz
+            # Some guests (32-bit legacy framebuffers, recovery) draw into two pages and flip between them;
+            # follow the page whose content changed most recently (the same rule as GuestScreen on Android).
+            if not getattr(r, "n64", False) and n_pages >= 2:
+                first = self._fb_hashes == [None, None]
+                hashes = []; changed = []
+                for pg in range(2):
+                    chunk = data[pg * page_sz:(pg + 1) * page_sz]
+                    h = 0
+                    for i in range(0, page_sz - 4, 4096):
+                        h = (h * 31 + int.from_bytes(chunk[i:i + 4], "little")) & 0xffffffffffffffff
+                    hashes.append(h)
+                    if self._fb_hashes[pg] != h:
+                        changed.append(pg)
+                if first:
+                    z0 = any(data[:page_sz]); z1 = any(data[page_sz:2 * page_sz])
+                    self._fb_page = 0 if z0 or not z1 else 1
+                elif changed:
+                    nz = [pg for pg in changed if any(data[pg * page_sz:(pg + 1) * page_sz])]
+                    self._fb_page = (nz or changed)[-1]
+                self._fb_hashes = hashes
+                page = self._fb_page
             else:
-                with open(fb, "rb") as f:
-                    data = f.read(self.img_w * self.img_h * 2)
-                if len(data) == self.img_w * self.img_h * 2 and any(data):
-                    img = QImage(data, self.img_w, self.img_h, self.img_w * 2, QImage.Format.Format_RGB16).copy()
-                    self.last_frame = img
-                    self.screen.set_frame(img, self.img_w, self.img_h)
+                page = 0
+            frame = data[page * page_sz:(page + 1) * page_sz]
+            if any(frame):
+                if bpp == 4:
+                    qfmt = QImage.Format.Format_RGBA8888 if fmt != 2 else QImage.Format.Format_ARGB32
+                else:
+                    qfmt = QImage.Format.Format_RGB16
+                img = QImage(frame, self.img_w, self.img_h, stride, qfmt).copy()
+                self.last_frame = img
+                self.screen.set_frame(img, self.img_w, self.img_h)
         except Exception:
             pass
 

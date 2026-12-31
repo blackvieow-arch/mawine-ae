@@ -41,7 +41,7 @@ enum {
     NR_prctl = 167, NR_getpid = 172, NR_getuid = 174, NR_geteuid = 175, NR_getgid = 176, NR_getegid = 177, NR_gettid = 178,
     NR_socket = 198, NR_socketpair = 199, NR_bind = 200, NR_connect = 203, NR_getsockname = 204, NR_sendto = 206, NR_setsockopt = 208, NR_getsockopt = 209,
     NR_shutdown = 210, NR_sendmsg = 211, NR_recvmsg = 212, NR_munmap = 215, NR_execve = 221, NR_mmap = 222, NR_mprotect = 226,
-    NR_renameat2 = 276, NR_memfd_create = 279, NR_statx = 291, NR_faccessat2 = 439,
+    NR_renameat2 = 276, NR_memfd_create = 279, NR_statx = 291, NR_faccessat2 = 439, NR_fchmodat2 = 452,
 };
 
 #define AT_FDCWD (-100)
@@ -157,7 +157,7 @@ static const char *xl(const char *p, char *buf, int *err) {
         // and none of the phone's suspend controls (reading its wakeup_count blocks the guest's power manager).
         // under qemu-arm the process has the translator's own helper thread; zygote waits before every fork until
         // /proc/self/task lists one thread, so 32-bit programs see a list of one
-        if (g_is32 && n[5] == '/') {
+        if ((g_is32 || g_under_qemu) && n[5] == '/') {
             const char *q = n + 6; u64 pid = 0;
             if (pre(q, "self")) q += 4; else { while (*q >= '0' && *q <= '9') pid = pid * 10 + (u64)(*q++ - '0'); if (pid != (u64)S0(172 /* getpid */)) q = ""; }
             if (seq(q, "/task")) memcpy(n, "/proc/.one", 11);
@@ -382,8 +382,14 @@ static long selfstat_open(void) {
     if (field != 20) return -1;
     u64 th = atou(q);
     char *e = q; while (*e >= '0' && *e <= '9') e++;
-    if (th < 2 || e - q != 1) return -1;                // (one digit in, one digit out: nothing moves)
-    *q = (char)('0' + (th - 1 > 9 ? 9 : th - 1));
+    if (e - q != 1) return -1;                          // (one digit in, one digit out: nothing moves)
+    if (g_under_qemu) {
+        // qemu-user shows 0 in num_threads for the guest's own stat; the native engine on a phone has 2 (main + helper)
+        *q = '1';
+    } else {
+        if (th < 2) return -1;
+        *q = (char)('0' + (th - 1 > 9 ? 9 : th - 1));
+    }
     return fake_memfile("aemu-stat", in, (u64)n);
 }
 
@@ -849,7 +855,7 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
             if (P(1)[1] == 's' && (seq(P(1), "/sys/kernel/tracing/trace_marker") || seq(P(1), "/sys/kernel/debug/tracing/trace_marker")))
                 return S4(nr, AT_FDCWD, "/dev/null", a[2], 0);
             if (seq(P(1), "/proc/meminfo")) { long r = meminfo_open(); if (r >= 0) return r; }
-            if (g_is32 && pre(P(1), "/proc/")) {         // (by any of its names: self, thread-self, the process id,
+            if ((g_is32 || g_under_qemu) && pre(P(1), "/proc/")) {         // (by any of its names: self, thread-self, the process id,
                 const char *m = P(1) + 6;               // and the main thread's own entry, which is what ART 15 reads)
                 u64 me = (u64)S0(NR_getpid);
                 int mine = 0;
@@ -982,7 +988,16 @@ static long trap2(long nr, long *a, void *uc, char **pbp) {
         NEEDX(1);
         return S4(nr, a[0], h1, a[2], a[3]);
     }
-    case NR_mkdirat: case NR_unlinkat: case NR_fchmodat: case NR_utimensat: case NR_mknodat:
+    case NR_fchmodat2:                                       // 17's bionic chmod() enters fchmodat2 (452)
+    case NR_fchmodat: {
+        // Android 17 host sandbox refuses chmod on app-data subpaths used by linkerconfig/cgroup emulation;
+        // the guest just needs the call to succeed (modes here are fake/read-only to the guest anyway).
+        if (P(1) && (pre(P(1), "/linkerconfig") || pre(P(1), "/sys/fs/cgroup"))) return 0;
+        char *b1 = PB(0);
+        NEEDX(1);
+        return S4(nr, a[0], h1, a[2], a[3]);
+    }
+    case NR_mkdirat: case NR_unlinkat: case NR_utimensat: case NR_mknodat:
     case NR_statx: {
         char *b1 = PB(0);
         NEEDX(1);
@@ -1661,6 +1676,7 @@ static void install_filter(void) {
     f[n++] = JEQ(261 /* prlimit64 */, L_TRAP, 0);
     f[n++] = JEQ(164 /* setrlimit */, L_TRAP, 0);
     f[n++] = JEQ(NR_faccessat2, L_TRAP, 0);
+    f[n++] = JEQ(NR_fchmodat2, L_TRAP, 0);
     f[n++] = JEQ(NR_rt_sigprocmask, L_SIG, 0);
     f[n++] = JEQ(NR_prctl, L_PRCTL, 0);
     f[n++] = JEQ(233 /* madvise */, L_MADV, 0);

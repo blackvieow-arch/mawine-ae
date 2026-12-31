@@ -21,6 +21,7 @@ val engineSrc = file("src/main/assets/engines")
 val engineOut = layout.buildDirectory.dir("generated/engineAssets")
 val packEngines = tasks.register("packEngines") {
     inputs.dir(engineSrc)
+    inputs.dir(file("src/main/assets"))
     outputs.dir(engineOut)
     doLast {
         val o = engineOut.get().asFile
@@ -35,6 +36,8 @@ val packEngines = tasks.register("packEngines") {
             idx.append("engines/$rel\t$sha\t${f.length()}\n")
         }
         File(o, "engines.idx").writeText(idx.toString())
+        // everything outside engines/ (themes, stubs, ...) goes into the APK as a normal asset
+        file("src/main/assets").listFiles()?.filter { it.name != "engines" }?.forEach { it.copyRecursively(File(o, it.name), overwrite = true) }
     }
 }
 tasks.named("preBuild") { dependsOn(packEngines) }
@@ -48,8 +51,8 @@ android {
         // 28: гостевые бинарники запускаются из каталога данных приложения (W^X для targetSdk>=29)
         //noinspection ExpiredTargetSdkVersion
         targetSdk = 28
-        versionCode = 40
-        versionName = "0.2.29"
+        versionCode = 43
+        versionName = "0.2.32"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

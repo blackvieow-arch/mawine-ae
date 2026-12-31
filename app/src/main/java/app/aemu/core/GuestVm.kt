@@ -270,6 +270,7 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         // политика звука уже подменялась раньше — обновить её файлы (обёртка/AOSP) до текущей версии
         if (File(paths.root, "system/.aemu-parked/system#lib#hw#audio_policy.default.so").isFile) swapAudioPolicy()
         GuestLog.clear(paths.root)
+        runCatching { File(paths.bin, "fb.info").delete() }
         val sd = Sdcard.setup(ctx, paths, img, ::log)
 
         // 2. свойства
@@ -406,7 +407,12 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         // 12+: package lists and settings stay binary XML (the default). An image once started with this set to false
         // (15.10, briefly) keeps the value in its saved properties, and 14 then cannot read its own text files
         // ("illegal attribute name: :strings" in DevicePolicyManagerService): put back explicitly.
-        if (engine == Engine.N64) overrides["persist.sys.binary_xml"] = "true"
+        if (engine == Engine.N64) {
+            overrides["persist.sys.binary_xml"] = "true"
+            // under the native arm64 engine (and on the Linux N64 runner) Android 17 boots slower than a phone;
+            // without this its system_server Watchdog (60 s handlers) kills the system before sys.boot_completed
+            overrides["ro.hw_timeout_multiplier"] = "10"
+        }
         overrides["net.dns1"] = "8.8.8.8"
         overrides["net.dns2"] = "1.1.1.1"
         // в прошивках старая база часовых поясов — передаём текущее смещение, а не название зоны
@@ -691,7 +697,10 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         val sock = paths.binderSock.absolutePath
         when (engine) {
             Engine.KK -> {
-                val senses = Engine.usesSenses(img)
+                // our QEMU 8.2.4 (guest_binder inside qemu) speaks to the universal binderd;
+                // the SENSES daemon goes only with the old SENSES translator
+                val newArm = paths.nativeBin("libqemu_aemuplus_arm.so").canExecute()
+                val senses = !newArm && Engine.usesSenses(img)
                 val bin = paths.nativeBin(if (senses) Engine.SENSES_BINDERD else engine.binderd).absolutePath
                 val args = mutableListOf(bin, "-s", sock)
                 if (senses && File(paths.bin, "binder.verbose").exists()) args += "-v"

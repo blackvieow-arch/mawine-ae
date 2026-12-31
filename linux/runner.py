@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # mawine-desktop PoC runner: boot an AEmulator image tree on Linux with our
 # QEMU 8.2.4 (x86_64) and our own sb00 binder daemon.
-import argparse, json, mmap, os, re, resource, shutil, signal, socket, struct, subprocess, sys, threading, time
+import argparse, json, mmap, os, re, resource, shutil, signal, socket, struct, subprocess, sys, threading, time, zlib
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(ROOT_DIR, "bin")
@@ -739,6 +739,8 @@ class Runner:
         fb = os.path.join(self.root, "dev/graphics/fb0")
         os.makedirs(os.path.dirname(fb), exist_ok=True)
         with open(fb, "wb") as f: f.truncate(w * h * 8)
+        try: os.unlink(os.path.join(self.root, "dev/graphics/fb.info"))
+        except Exception: pass
         for n in ["ashmem", "binder", "hwbinder", "vndbinder", "aemu_power", "aemu_lights",
                   "aemu_mic", "aemu_mic_ctl", "aemu_oom", "aemu_sensors", "eac"]:
             p = os.path.join(self.root, "dev", n)
@@ -816,6 +818,8 @@ class Runner:
         e["DHD_FB_W"] = str(s.get("width", 540)); e["DHD_FB_H"] = str(s.get("height", 960))
         e["DHD_IN_W"] = str(s.get("width", 540)); e["DHD_IN_H"] = str(s.get("height", 960))
         e["DHD_FB_HZ"] = str(s.get("fbHz", 60))
+        # QEMU guest_fb.c publishes the pixel format chosen by FBIOPUT_VSCREENINFO here
+        e["GUEST_FB_INFO"] = os.path.join(self.root, "dev/graphics/fb.info")
         e["DHD_OWNERS"] = os.path.join(self.root, "dhd.owners")
         e["DHD_NET_LOG"] = os.path.join(self.run, "net.log")
         e["DHD_ASHMEM_LOG"] = os.path.join(self.run, "ashmem.log")
@@ -1009,41 +1013,57 @@ class Runner:
                 open(os.path.join(d, k), "w").write(v)
             except Exception: pass
 
-def save_fb_png(root, w, h, path, bpp=2):
-    """Save guest fb0 as PNG using only the standard library (bpp=2 RGB565, bpp=4 RGBA/RGBX)."""
-    import zlib
+def read_fb_info(root):
+    """Pixel layout published by QEMU guest_fb.c: returns (bpp, fmt, stride) or None.
+    fmt: 0 = RGB565, 1 = RGBA/RGBX_8888, 2 = BGRA_8888."""
+    try:
+        b = open(os.path.join(root, "dev/graphics/fb.info"), "rb").read(16)
+        if len(b) == 16:
+            magic, bpp, fmt, stride = struct.unpack("<4I", b)
+            if magic == 0x4e494246 and bpp in (16, 32):
+                return bpp, fmt, stride
+    except Exception:
+        pass
+    return None
+
+def save_fb_png(root, w, h, path, bpp=None, fmt=None):
+    """Save guest fb0 as PNG using only the standard library (16/32 bpp, RGB565/RGBA/BGRA)."""
+    info = read_fb_info(root)
+    stride = w * (bpp or (info[0] // 8 if info else 2))
+    if bpp is None: bpp = info[0] // 8 if info else 2
+    if fmt is None: fmt = info[1] if info else (0 if bpp == 2 else 1)
     need = w * h * bpp
-    data = open(os.path.join(root, "dev/graphics/fb0"), "rb").read(need)
-    if len(data) < need:
+    data = open(os.path.join(root, "dev/graphics/fb0"), "rb").read(max(need, stride * h))
+    if len(data) < stride * h or len(data) < need:
         raise RuntimeError("fb0 shorter than expected")
+    out = bytearray()
     if bpp == 4:
-        rgb = bytearray(w * h * 3)
-        for i in range(w * h):
-            rgb[i * 3] = data[i * 4]
-            rgb[i * 3 + 1] = data[i * 4 + 1]
-            rgb[i * 3 + 2] = data[i * 4 + 2]
+        # PNG here is RGB (3 bytes per pixel): unpack the 4-byte RGBX/RGBA or BGRA pixels
+        for y in range(h):
+            row = data[y * stride:y * stride + w * 4]
+            rgb = bytearray(w * 3)
+            if fmt == 2:  # BGRA -> RGB
+                rgb[0::3] = row[2::4]; rgb[1::3] = row[1::4]; rgb[2::3] = row[0::4]
+            else:         # RGBA/RGBX -> RGB
+                rgb[0::3] = row[0::4]; rgb[1::3] = row[1::4]; rgb[2::3] = row[2::4]
+            out += b"\x00" + rgb  # filter 0
     else:
-        px = struct.unpack("<%dH" % (w * h), data)
-        rgb = bytearray(w * h * 3)
-        for i, c in enumerate(px):
-            rgb[i * 3] = ((c >> 11) & 31) * 255 // 31
-            rgb[i * 3 + 1] = ((c >> 5) & 63) * 255 // 63
-            rgb[i * 3 + 2] = (c & 31) * 255 // 31
-    stride = w * 3
-    raw = bytearray()
-    for y in range(h):
-        raw.append(0)
-        raw += rgb[y * stride:(y + 1) * stride]
+        for y in range(h):
+            row = data[y * stride:y * stride + w * 2]
+            out += b"\x00"
+            for i in range(0, len(row), 2):
+                v = row[i] | (row[i + 1] << 8)
+                r = ((v >> 11) & 31) * 255 // 31
+                g = ((v >> 5) & 63) * 255 // 63
+                bl = (v & 31) * 255 // 31
+                out += bytes((r, g, bl))
     def chunk(tag, payload):
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff)
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(bytes(raw), 6))
-    png += chunk(b"IEND", b"")
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as f:
-        f.write(png)
-
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress(bytes(out), 6)))
+        f.write(chunk(b"IEND", b""))
 
 def main():
     ap = argparse.ArgumentParser()
@@ -1082,7 +1102,7 @@ def main():
                 time.sleep(args.shot_delay)
                 s = r.meta.get("settings", {})
                 save_fb_png(r.root, int(s.get("width", 540)), int(s.get("height", 960)), args.shot,
-                            bpp=4 if getattr(r, "n64", False) else 2)
+                            bpp=4 if getattr(r, "n64", False) else None)
                 print(f"[{time.strftime('%H:%M:%S')}] screenshot saved: {args.shot}", flush=True)
             else:
                 print(f"[{time.strftime('%H:%M:%S')}] boot was not completed before timeout", flush=True)
