@@ -3,6 +3,8 @@
 **🇷🇺 Русский** · [🇬🇧 English](README.en.md)
 
 [![Telegram](https://img.shields.io/badge/Telegram-@mawineae-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/mawineae)
+[![Website](https://img.shields.io/badge/site-mawine--ae.duckdns.org-111?style=for-the-badge&logo=googlechrome&logoColor=white)](https://mawine-ae.duckdns.org)
+[![Forum](https://img.shields.io/badge/forum-mawine--ae.duckdns.org%2Fforum-FF6D00?style=for-the-badge&logo=discourse&logoColor=white)](https://mawine-ae.duckdns.org/forum)
 
 Эмулятор старых Android-прошивок для современного телефона: стоковые TouchWiz, MIUI,
 HTC Sense, AOSP и даже **Android 1.5–1.6** запускаются прямо на устройстве, без root и без ПК.
