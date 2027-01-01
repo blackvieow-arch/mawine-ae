@@ -598,6 +598,34 @@ def render_topic(handler, user, tid):
         .replace("__REPLY__", reply + del_form)
 
 
+PRIVACY_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mawine-ae — политика конфиденциальности</title><style>__CSS__</style></head><body>
+__NAV__
+<main style="max-width:820px">
+<h1>Политика конфиденциальности</h1>
+<p class="muted">Сервис mawine-ae (каталог прошивок и форум) — некоммерческий проект сообщества.</p>
+<h2>Какие данные мы храним</h2>
+<ul>
+<li><b>Аккаунт:</b> имя пользователя, при входе через Google — email, имя и идентификатор Google-аккаунта (sub). Пароль при обычной регистрации хранится только в виде хэша (PBKDF2).</li>
+<li><b>Сессия:</b> случайный токен в cookie <code>sid</code> (HttpOnly, SameSite=Lax, 30 дней).</li>
+<li><b>Ваш контент:</b> темы и ответы на форуме, загруженные прошивки и их описание (название, устройство, версия, ник автора, заметки).</li>
+<li><b>Технические логи:</b> IP-адрес и время запросов в журнале веб-сервера — для диагностики и защиты от злоупотреблений.</li>
+</ul>
+<h2>Как используются данные</h2>
+<ul>
+<li>только для работы каталога, форума, входа и уведомлений администратору о новых заявках;</li>
+<li>мы не продаём и не передаём данные третьим лицам, кроме случаев, предусмотренных законом;</li>
+<li>вход через Google использует OAuth (мы не получаем ваш пароль Google).</li>
+</ul>
+<h2>Удаление</h2>
+<p>Чтобы удалить аккаунт, темы или загруженные файлы — напишите администратору в Telegram <a href="https://t.me/mawineae">@mawineae</a>.</p>
+<h2>Контакты</h2>
+<p>Telegram: <a href="https://t.me/mawineae">@mawineae</a> · GitHub: <a href="https://github.com/blackvieow-arch/mawine-ae">blackvieow-arch/mawine-ae</a></p>
+<p class="muted">Дата последнего обновления: 02.01.2027.</p>
+</main></body></html>"""
+
+
 # ----------------------------------------------------------------------------- HTTP handler
 
 class DualServer(ThreadingHTTPServer):
@@ -678,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(200, catalog_page(user))
         if path == "/health":
             return self.send_json(200, {"ok": True})
+        if path in ("/privacy", "/privacy/"):
+            return self.send_html(200, PRIVACY_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user)))
         if path.startswith("/.well-known/acme-challenge/"):
             tok = path[len("/.well-known/acme-challenge/"):]
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", tok):
