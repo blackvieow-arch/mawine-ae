@@ -274,8 +274,10 @@ __NAV__
   </div>
   <div id="list"><p class="muted">Загрузка каталога…</p></div>
 
-  <fieldset id="uploadBox">
+  __LOGIN_GATE__
+  <fieldset id="uploadBox"__UPLOAD_STYLE__>
     <legend>Залить прошивку</legend>
+    <p class="hint" style="margin:0 0 8px">Загружаете как <b>__UPLOADER__</b></p>
     <form id="upf">
       <div class="drop" id="drop">
         <div><b>Перетащи файл сюда</b> или нажми, чтобы выбрать</div>
@@ -288,7 +290,6 @@ __NAV__
         <div><label>Устройство *</label><input name="device" id="f_device" type="text" required maxlength="120" placeholder="Samsung GT-I9500"></div>
         <div><label>Версия Android</label><input name="android_version" type="text" maxlength="60" placeholder="5.0.1"></div>
         <div><label>Версия/сборка ROM</label><input name="rom_version" type="text" maxlength="60" placeholder="XXUHOA7"></div>
-        <div><label>Кто залил</label><input name="submitted_by" type="text" maxlength="60" placeholder="ник"></div>
         <div><label>&nbsp;</label><div class="muted small" id="fsize">Файл не выбран</div></div>
       </div>
       <div style="margin-top:10px"><label>Заметки</label><textarea name="notes" maxlength="1000" placeholder="Что внутри, как проверялась, ссылка на источник…"></textarea></div>
@@ -348,7 +349,7 @@ document.getElementById('upf').addEventListener('submit', ev => {
   const st = document.getElementById('upstate');
   if (!file) { st.textContent = 'Сначала выберите файл прошивки'; return; }
   const p = new URLSearchParams();
-  for (const k of ['name','device','android_version','rom_version','submitted_by','notes']) p.set(k, f[k].value.trim());
+  for (const k of ['name','device','android_version','rom_version','notes']) p.set(k, f[k].value.trim());
   p.set('filename', file.name);
   const btn = document.getElementById('upbtn'), pr = document.getElementById('prog'), bar = pr.querySelector('i');
   const xhr = new XMLHttpRequest();
@@ -381,7 +382,19 @@ load();
 
 
 def catalog_page(user):
-    return INDEX_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user))
+    if user:
+        gate = ""
+        style = ""
+        uploader = esc(user["username"])
+    else:
+        gate = ('<div class="card"><b>Загрузка прошивок доступна только зарегистрированным пользователям.</b>'
+                '<div style="margin-top:10px"><a class="dl" href="/forum/login">Войти</a> '
+                '<a class="dl" style="background:#21262d" href="/forum/register">Регистрация</a></div></div>')
+        style = ' style="display:none"'
+        uploader = ""
+    return (INDEX_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user))
+            .replace("__LOGIN_GATE__", gate).replace("__UPLOAD_STYLE__", style)
+            .replace("__UPLOADER__", uploader))
 
 
 # ----------------------------------------------------------------------------- admin page
@@ -916,7 +929,14 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ uploads / files / admin
 
     def upload(self, q):
+        admin_tok = text_arg(q, "admin_token", "", 200) or (self.headers.get("X-Admin-Token") or "")
+        is_admin = bool(ADMIN_TOKEN and admin_tok == ADMIN_TOKEN)
+        user = None if is_admin else get_cookie_user(self)
+        if not is_admin and not user:
+            self.close_connection = True
+            return self.send_error_json(401, "войдите или зарегистрируйтесь, чтобы загружать прошивки")
         if not UPLOAD_SLOTS.acquire(blocking=False):
+            self.close_connection = True
             return self.send_error_json(429, "too many uploads, try again later")
         tmp = None
         con = None
@@ -926,8 +946,8 @@ class Handler(BaseHTTPRequestHandler):
             if not name or not device:
                 return self.send_error_json(400, "name and device are required")
             filename = sanitize_filename(text_arg(q, "filename", "firmware.zip", 200))
-            admin_tok = text_arg(q, "admin_token", "", 200) or (self.headers.get("X-Admin-Token") or "")
-            status = "approved" if (ADMIN_TOKEN and admin_tok == ADMIN_TOKEN) else "pending"
+            status = "approved" if is_admin else "pending"
+            submitted_by = "admin" if is_admin else user["username"]
             ctype = (self.headers.get("Content-Type") or "").lower()
             if ctype.startswith("multipart/"):
                 return self.send_error_json(415, "send the file as the raw request body (application/octet-stream)")
@@ -965,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (rid, filename, stored, length, h.hexdigest(), name, device,
                          text_arg(q, "android_version", "", 60), text_arg(q, "rom_version", "", 60),
-                         text_arg(q, "submitted_by", "", 60), text_arg(q, "notes", "", 1000),
+                         submitted_by, text_arg(q, "notes", "", 1000),
                          status, int(time.time())))
             con.commit()
             r = con.execute("SELECT * FROM roms WHERE id=?", (rid,)).fetchone()
