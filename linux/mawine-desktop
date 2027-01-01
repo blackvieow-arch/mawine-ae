@@ -2,4 +2,5 @@
 # Launch mawine-ae Desktop GUI. Must run inside a PID namespace (bionic 16-bit tid).
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$DIR" || exit 1
+ulimit -n 65536 2>/dev/null || true
 exec unshare -Urpfm --propagation unchanged --mount-proc env MAWINE_IN_NS=1 python3 "$DIR/gui.py" "$@"
