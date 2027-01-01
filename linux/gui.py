@@ -26,13 +26,13 @@ if not os.environ.get("MAWINE_IN_NS"):
         sys.stderr.write(f"unshare failed: {e}\n")
         # fall through; might still work if pids happen to be small
 
-from PyQt6.QtCore import Qt, QObject, QTimer, QPoint, pyqtSignal
-from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QFont, QKeySequence, QShortcut
+from PyQt6.QtCore import Qt, QObject, QTimer, QPoint, QUrl, pyqtSignal
+from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QFont, QKeySequence, QShortcut, QDesktopServices
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QListWidget,
     QListWidgetItem, QVBoxLayout, QHBoxLayout, QGridLayout, QSplitter,
     QPlainTextEdit, QFileDialog, QMessageBox, QFrame, QSizePolicy,
-    QDialog, QDialogButtonBox, QLineEdit, QFormLayout,
+    QDialog, QDialogButtonBox, QLineEdit, QFormLayout, QProgressBar,
 )
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +42,7 @@ SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
 IMPORT_BIN = os.path.join(ROOT_DIR, "bin", "mawine-import")
 sys.path.insert(0, ROOT_DIR)
 import runner as runner_mod  # noqa: E402
+import catalog_client  # noqa: E402
 
 
 def load_settings():
@@ -142,7 +143,7 @@ class ImportWorker(threading.Thread):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent, images_dir):
+    def __init__(self, parent, images_dir, catalog_url="", catalog_proxy=""):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
         self.setMinimumWidth(560)
@@ -162,9 +163,17 @@ class SettingsDialog(QDialog):
         row.addWidget(self.edit, 1)
         row.addWidget(browse)
         form.addRow("Папка образов и распаковки:", row)
+        self.cat_url = QLineEdit(catalog_url)
+        self.cat_url.setPlaceholderText(catalog_client.DEFAULT_URL)
+        form.addRow("Адрес каталога прошивок:", self.cat_url)
+        self.cat_proxy = QLineEdit(catalog_proxy)
+        self.cat_proxy.setPlaceholderText("socks5://user:pass@host:port, socks5://… (можно несколько через запятую)")
+        form.addRow("Прокси для каталога:", self.cat_proxy)
         lay.addLayout(form)
         note = QLabel("Сюда распаковываются новые прошивки (ZIP/TAR/TAR.MD5/system.img/…) "
-                      "и отсюда же берутся готовые образы (image.json + root/).")
+                      "и отсюда же берутся готовые образы (image.json + root/). "
+                      "Если прямой адрес каталога недоступен, запросы пойдут через прокси (список через запятую; "
+                      "при скачивании — параллельно через все прокси).")
         note.setWordWrap(True)
         note.setObjectName("subtitle")
         lay.addWidget(note)
@@ -208,6 +217,12 @@ class SettingsDialog(QDialog):
 
     def path(self):
         return os.path.abspath(os.path.expanduser(self.edit.text().strip()))
+
+    def catalog_url(self):
+        return self.cat_url.text().strip()
+
+    def catalog_proxy(self):
+        return self.cat_proxy.text().strip()
 
 
 class Backend(threading.Thread):
@@ -378,6 +393,282 @@ QLabel#info { color: #9fb0cc; font-size: 12px; }
 """
 
 
+class CatalogBridge(QObject):
+    romsLoaded = pyqtSignal(list)
+    fetchFailed = pyqtSignal(str)
+    progress = pyqtSignal(int, int)
+    downloadDone = pyqtSignal(str)
+    downloadFailed = pyqtSignal(str)
+
+
+def fmt_size(n):
+    try:
+        n = float(n or 0)
+    except (TypeError, ValueError):
+        n = 0.0
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if n < 1024 or unit == "ГБ":
+            return f"{int(n)} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+        n /= 1024.0
+    return f"{n:.1f} ГБ"
+
+
+class CatalogDialog(QDialog):
+    """Каталог прошивок mawine-ae: список с сервера, поиск, скачивание (с прокси-фолбэком)."""
+    def __init__(self, parent, base_url, proxy_string, on_downloaded):
+        super().__init__(parent)
+        self.setWindowTitle("Каталог прошивок — mawine-ae")
+        self.setMinimumSize(720, 560)
+        self.base_url = base_url
+        self.proxy_string = proxy_string
+        self.on_downloaded = on_downloaded
+        self.roms = []
+        self.dl_cancel = False
+        self.dl_running = False
+        self.fetch_running = False
+        self.bridge = CatalogBridge(self)
+        self.bridge.romsLoaded.connect(self._on_roms)
+        self.bridge.fetchFailed.connect(self._on_fetch_failed)
+        self.bridge.progress.connect(self._on_progress)
+        self.bridge.downloadDone.connect(self._on_download_done)
+        self.bridge.downloadFailed.connect(self._on_download_failed)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        title = QLabel("Каталог прошивок")
+        title.setStyleSheet("font-weight: 700; font-size: 16px;")
+        head.addWidget(title, 1)
+        self.site_btn = QPushButton("Открыть сайт")
+        self.site_btn.clicked.connect(self._open_site)
+        head.addWidget(self.site_btn)
+        lay.addLayout(head)
+        sub = QLabel(f"{base_url}" + (f" · прокси: {proxy_string}" if proxy_string else " · без прокси (напрямую)"))
+        sub.setObjectName("subtitle")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        search_row = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Поиск: название, устройство, Android…")
+        self.search.textChanged.connect(self._apply_filter)
+        self.refresh_btn = QPushButton("Обновить")
+        self.refresh_btn.clicked.connect(self.reload)
+        search_row.addWidget(self.search, 1)
+        search_row.addWidget(self.refresh_btn)
+        lay.addLayout(search_row)
+
+        self.listw = QListWidget()
+        self.listw.currentItemChanged.connect(self._on_select)
+        self.listw.itemDoubleClicked.connect(lambda _: self._download_selected())
+        lay.addWidget(self.listw, 1)
+
+        self.notes = QLabel("")
+        self.notes.setWordWrap(True)
+        self.notes.setObjectName("subtitle")
+        self.notes.setMinimumHeight(36)
+        lay.addWidget(self.notes)
+
+        self.status = QLabel("")
+        self.status.setObjectName("subtitle")
+        lay.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        lay.addWidget(self.progress)
+
+        btns = QHBoxLayout()
+        self.dl_btn = QPushButton("Скачать")
+        self.dl_btn.setObjectName("startBtn")
+        self.dl_btn.clicked.connect(self._download_selected)
+        self.dl_btn.setEnabled(False)
+        self.cancel_btn = QPushButton("Отмена")
+        self.cancel_btn.setObjectName("stopBtn")
+        self.cancel_btn.clicked.connect(self._cancel_download)
+        self.cancel_btn.setVisible(False)
+        close_btn = QPushButton("Закрыть")
+        close_btn.clicked.connect(self.reject)
+        btns.addWidget(self.dl_btn)
+        btns.addWidget(self.cancel_btn)
+        btns.addStretch(1)
+        btns.addWidget(close_btn)
+        lay.addLayout(btns)
+
+        self.reload()
+
+    def _client(self):
+        return catalog_client.CatalogClient(self.base_url, self.proxy_string)
+
+    def _open_site(self):
+        QDesktopServices.openUrl(QUrl(self.base_url or catalog_client.DEFAULT_URL))
+
+    def reload(self):
+        if self.fetch_running or self.dl_running:
+            return
+        self.fetch_running = True
+        self.refresh_btn.setEnabled(False)
+        self.dl_btn.setEnabled(False)
+        self.status.setText("Загрузка каталога…")
+        self.listw.clear()
+        self.notes.setText("")
+
+        def work():
+            try:
+                roms = self._client().fetch_roms()
+            except Exception as e:
+                self.bridge.fetchFailed.emit(str(e))
+                return
+            self.bridge.romsLoaded.emit(roms)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_roms(self, roms):
+        self.fetch_running = False
+        self.refresh_btn.setEnabled(True)
+        self.roms = roms
+        self.status.setText("" if roms else "В каталоге пока нет прошивок.")
+        self._apply_filter()
+
+    def _on_fetch_failed(self, text):
+        self.fetch_running = False
+        self.refresh_btn.setEnabled(True)
+        self.status.setText("")
+        self.notes.setText("")
+        # попробуем показать полный текст ошибки в подсказке/сообщении
+        self.listw.addItem("Не удалось загрузить каталог: " + text)
+        self.status.setText("Не удалось загрузить каталог")
+
+    def _apply_filter(self):
+        q = self.search.text().strip().lower()
+        self.listw.blockSignals(True)
+        self.listw.clear()
+        for r in self.roms:
+            hay = " ".join(str(r.get(k, "")) for k in ("name", "device", "android_version", "rom_version", "notes", "submitted_by")).lower()
+            if q and q not in hay:
+                continue
+            r = r
+            meta = []
+            if r.get("device"):
+                meta.append(r["device"])
+            if r.get("android_version"):
+                meta.append("Android " + r["android_version"])
+            if r.get("rom_version"):
+                meta.append(str(r["rom_version"]))
+            if r.get("file_size_bytes"):
+                meta.append(fmt_size(r["file_size_bytes"]))
+            if r.get("downloads"):
+                meta.append("↓ %s" % r["downloads"])
+            if r.get("submitted_by"):
+                meta.append("залил: " + r["submitted_by"])
+            item = QListWidgetItem(str(r.get("name") or r.get("filename") or "?") + "\n" + " · ".join(meta))
+            item.setData(Qt.ItemDataRole.UserRole, r)
+            self.listw.addItem(item)
+        self.listw.blockSignals(False)
+        if self.listw.count() > 0:
+            self.listw.setCurrentRow(0)
+        else:
+            self.notes.setText("")
+            self.dl_btn.setEnabled(False)
+
+    def _on_select(self, item, _prev):
+        if item is None or item.data(Qt.ItemDataRole.UserRole) is None:
+            self.notes.setText("")
+            self.dl_btn.setEnabled(False)
+            return
+        r = item.data(Qt.ItemDataRole.UserRole)
+        self.notes.setText(str(r.get("notes") or ""))
+        self.dl_btn.setEnabled(not self.dl_running)
+
+    def _download_selected(self):
+        if self.dl_running or self.fetch_running:
+            return
+        item = self.listw.currentItem()
+        if item is None:
+            return
+        rom = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(rom, dict):
+            return
+        self.dl_running = True
+        self.dl_cancel = False
+        self.dl_btn.setEnabled(False)
+        self.refresh_btn.setEnabled(False)
+        self.cancel_btn.setVisible(True)
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.status.setText("Скачивание…")
+        parent = self.parent()
+        images_dir = getattr(parent, "images_dir", DEFAULT_IMAGES_DIR)
+        dl_dir = os.path.join(images_dir, "downloads")
+
+        def work():
+            try:
+                path = self._client().download(
+                    rom, dl_dir,
+                    on_progress=lambda done, total: self.bridge.progress.emit(int(done), int(total)),
+                    cancel=lambda: self.dl_cancel,
+                )
+            except RuntimeError as e:
+                if self.dl_cancel or "cancelled" in str(e).lower():
+                    self.bridge.downloadFailed.emit("__cancelled__")
+                else:
+                    self.bridge.downloadFailed.emit(str(e))
+                return
+            except Exception as e:
+                self.bridge.downloadFailed.emit(str(e))
+                return
+            self.bridge.downloadDone.emit(path)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cancel_download(self):
+        if self.dl_running:
+            self.dl_cancel = True
+            self.cancel_btn.setEnabled(False)
+            self.status.setText("Отмена…")
+
+    def _reset_dl_ui(self):
+        self.dl_running = False
+        self.cancel_btn.setVisible(False)
+        self.cancel_btn.setEnabled(True)
+        self.progress.setVisible(False)
+        self.refresh_btn.setEnabled(True)
+        self.dl_btn.setEnabled(self.listw.currentItem() is not None and not self.fetch_running)
+
+    def _on_progress(self, done, total):
+        if not self.dl_running:
+            return
+        if total > 0:
+            self.progress.setValue(int(min(1000, done * 1000 / total)))
+            self.status.setText(f"Скачивание… {fmt_size(done)} / {fmt_size(total)}")
+        else:
+            self.status.setText(f"Скачивание… {fmt_size(done)}")
+
+    def _on_download_done(self, path):
+        self._reset_dl_ui()
+        self.status.setText("Скачано, запускаю импорт…")
+        try:
+            if self.on_downloaded:
+                self.on_downloaded(path)
+        finally:
+            self.accept()
+
+    def _on_download_failed(self, text):
+        self._reset_dl_ui()
+        if self.dl_cancel or text == "__cancelled__":
+            self.status.setText("Скачивание отменено")
+        else:
+            self.status.setText("Ошибка: " + text[:200])
+            QMessageBox.warning(self, "mawine-ae Desktop", "Не удалось скачать прошивку:\n" + text[:1500])
+
+    def reject(self):
+        if self.dl_running:
+            self._cancel_download()
+            return
+        super().reject()
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -464,9 +755,12 @@ class MainWindow(QMainWindow):
         row.addWidget(self.refresh_btn)
         row.addWidget(self.add_btn)
         ipv.addLayout(row)
+        self.catalog_btn = QPushButton("Каталог прошивок…")
+        self.catalog_btn.clicked.connect(self.open_catalog)
+        ipv.addWidget(self.catalog_btn)
         row_imp = QHBoxLayout()
         self.import_btn = QPushButton("Импорт прошивки…")
-        self.import_btn.clicked.connect(self.import_firmware)
+        self.import_btn.clicked.connect(lambda: self.import_firmware())
         self.settings_btn = QPushButton("Настройки…")
         self.settings_btn.clicked.connect(self.open_settings)
         row_imp.addWidget(self.import_btn, 1)
@@ -661,11 +955,13 @@ class MainWindow(QMainWindow):
     def open_settings(self):
         if self.importing or (self.backend is not None and self.backend.is_alive()):
             return
-        dlg = SettingsDialog(self, self.images_dir)
+        dlg = SettingsDialog(self, self.images_dir, self.settings.get("catalog_url", ""), self.settings.get("catalog_proxy", ""))
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         p = dlg.path()
         self.settings["images_dir"] = p
+        self.settings["catalog_url"] = dlg.catalog_url()
+        self.settings["catalog_proxy"] = dlg.catalog_proxy()
         try:
             save_settings(self.settings)
         except Exception as e:
@@ -682,7 +978,15 @@ class MainWindow(QMainWindow):
             self.refresh_images()
         self.append_log(f"Папка образов: {self.images_dir}")
 
-    def import_firmware(self):
+    def open_catalog(self):
+        if self.importing or (self.backend is not None and self.backend.is_alive()):
+            return
+        base_url = self.settings.get("catalog_url", "") or catalog_client.DEFAULT_URL
+        proxy = self.settings.get("catalog_proxy", "")
+        dlg = CatalogDialog(self, base_url, proxy, on_downloaded=lambda p: self.import_firmware(path=p))
+        dlg.exec()
+
+    def import_firmware(self, path=None):
         if self.importing:
             if self.importer is not None:
                 self.importer.cancel = True
@@ -694,14 +998,15 @@ class MainWindow(QMainWindow):
             return
         if self.backend is not None and self.backend.is_alive():
             return
-        start_dir = "/home/cat/Загрузки" if os.path.isdir("/home/cat/Загрузки") else os.path.expanduser("~/Загрузки")
-        if not os.path.isdir(start_dir):
-            start_dir = os.path.expanduser("~")
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Выберите файл прошивки", start_dir,
-            "Прошивки (*.zip *.tar *.md5 *.tar.md5 *.img *.ext4 *.gz *.xz *.bz2 *.7z *.pac *.sin *.rar *.win);;Все файлы (*)")
         if not path:
-            return
+            start_dir = "/home/cat/Загрузки" if os.path.isdir("/home/cat/Загрузки") else os.path.expanduser("~/Загрузки")
+            if not os.path.isdir(start_dir):
+                start_dir = os.path.expanduser("~")
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Выберите файл прошивки", start_dir,
+                "Прошивки (*.zip *.tar *.md5 *.tar.md5 *.img *.ext4 *.gz *.xz *.bz2 *.7z *.pac *.sin *.rar *.win);;Все файлы (*)")
+            if not path:
+                return
         if not os.path.isfile(IMPORT_BIN):
             QMessageBox.critical(self, "mawine-ae Desktop",
                                  f"Не найден инструмент импорта:\n{IMPORT_BIN}\n\n"
@@ -732,7 +1037,7 @@ class MainWindow(QMainWindow):
         except Exception:
             self._import_before = set()
         for w in (self.start_btn, self.stop_btn, self.add_btn, self.settings_btn,
-                  self.refresh_btn, self.image_list):
+                  self.refresh_btn, self.image_list, self.catalog_btn):
             w.setEnabled(False)
         self.import_btn.setEnabled(True)
         self.import_btn.setText("Отменить импорт")
@@ -760,6 +1065,7 @@ class MainWindow(QMainWindow):
         self.settings_btn.setEnabled(True)
         self.refresh_btn.setEnabled(True)
         self.image_list.setEnabled(True)
+        self.catalog_btn.setEnabled(True)
 
     def _on_import_done(self, image_id):
         self._finish_import_ui()
