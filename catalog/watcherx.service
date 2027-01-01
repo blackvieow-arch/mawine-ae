@@ -1,0 +1,21 @@
+[Unit]
+Description=mawine-ae watcherX (Telegram notifications for new catalog submissions and forum posts)
+After=network.target mawine-catalog.service
+Wants=mawine-catalog.service
+
+[Service]
+User=mawine
+WorkingDirectory=/opt/mawine-catalog
+ExecStart=/usr/bin/python3 /opt/mawine-catalog/watcherx.py
+Environment=DATA_DIR=/opt/mawine-catalog/data
+Environment=ADMIN_URL=https://mawine-ae.duckdns.org
+Environment=POLL_SECONDS=20
+# задаются в /etc/default/watcherx (см. README)
+EnvironmentFile=-/etc/default/watcherx
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

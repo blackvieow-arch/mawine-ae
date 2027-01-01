@@ -99,3 +99,20 @@ curl -X POST --data-binary @fw.zip \
 - Не проверяет вирусы/права на прошивки — это делает модератор в `/admin`.
 - Не хранит версии/отзывы/скриншоты — только метаданные карточки и файл.
 - Не отдаёт `pending`-файлы в `/files/`.
+
+
+## watcherX — уведомления о новых заявках
+
+`watcherx.py` — отдельный лёгкий демон (stdlib, только чтение SQLite): следит за новыми
+`pending`-прошивками, новыми темами и ответами форума и шлёт уведомления в Telegram
+(или просто пишет в `data/watcherx.log`, если Telegram не настроен).
+
+Установка рядом с сервером: положить `watcherx.py` в `/opt/mawine-catalog/`, скопировать
+`watcherx.service` в `/etc/systemd/system/`, создать `/etc/default/watcherx` с переменными
+`ADMIN_TOKEN`, `TG_BOT_TOKEN` (токен бота от @BotFather), `TG_CHAT_ID` (chat_id от @userinfobot,
+можно несколько через запятую), при необходимости `TG_THREAD_ID`. Затем
+`chmod 600 /etc/default/watcherx`, `chown mawine:mawine /opt/mawine-catalog/watcherx.py`,
+`systemctl daemon-reload && systemctl enable --now watcherx`.
+
+Состояние (какие заявки/темы уже отправлены) хранится в `data/watcherx_state.json`;
+при первом запуске существующие заявки не спамятся (`QUIET_FIRST=1`). Лог — `data/watcherx.log`.
