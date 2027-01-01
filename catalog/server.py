@@ -39,6 +39,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,14 @@ HTTPS_PORT = int(os.environ.get("HTTPS_PORT", "443"))
 TLS_CERT = os.environ.get("TLS_CERT", "")
 TLS_KEY = os.environ.get("TLS_KEY", "")
 ACME_DIR = os.path.abspath(os.environ.get("ACME_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "acme")))
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "https://mawine-ae.duckdns.org/auth/google/callback").strip()
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+def google_enabled():
+    return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
 CHUNK = 256 * 1024
 UPLOAD_SLOTS = threading.BoundedSemaphore(2)  # a weak VPS should not write 10 files at once
 
@@ -112,6 +121,11 @@ def db():
         body TEXT NOT NULL,
         created_at INTEGER NOT NULL
     )""")
+    for col in ("google_sub TEXT", "email TEXT"):
+        try:
+            con.execute("ALTER TABLE users ADD COLUMN " + col)
+        except sqlite3.OperationalError:
+            pass
     con.commit()
     return con
 
@@ -242,6 +256,14 @@ label{display:block;font-size:13px;color:#8b949e;margin-bottom:4px}
 .inline{display:inline}
 .pager a{color:#8b949e}
 """
+
+
+def google_btn_html():
+    if not google_enabled():
+        return ""
+    return ('<div class="card" style="text-align:center">'
+            '<a class="dl" style="background:#fff;color:#1f1f1f;display:block" href="/auth/google">Войти через Google</a>'
+            '</div>')
 
 
 def nav_html(user):
@@ -435,6 +457,7 @@ __FLASH__
   <label style="margin-top:10px">Пароль</label><input type="password" name="password" required maxlength="128" autocomplete="current-password">
   <div style="margin-top:14px"><button type="submit">Войти</button> <a href="/forum/register" style="margin-left:10px">Регистрация</a></div>
 </form>
+__GOOGLE_BTN__
 </main></body></html>"""
 
 REGISTER_HTML = r"""<!doctype html>
@@ -451,6 +474,7 @@ __FLASH__
   <input type="text" name="website" value="" style="display:none" tabindex="-1" autocomplete="off">
   <div style="margin-top:14px"><button type="submit">Создать аккаунт</button> <a href="/forum/login" style="margin-left:10px">Вход</a></div>
 </form>
+__GOOGLE_BTN__
 </main></body></html>"""
 
 TOPIC_HTML = r"""<!doctype html>
@@ -700,14 +724,18 @@ class Handler(BaseHTTPRequestHandler):
             if page is None:
                 return self.send_html(404, "<h1>Тема не найдена</h1>")
             return self.send_html(200, page)
+        if path == "/auth/google":
+            return self.google_login_start()
+        if path == "/auth/google/callback":
+            return self.google_login_callback(q)
         if path == "/forum/login":
             if user:
                 return self.redirect("/forum")
-            return self.send_html(200, LOGIN_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user)).replace("__FLASH__", flash_html(self)))
+            return self.send_html(200, LOGIN_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user)).replace("__FLASH__", flash_html(self)).replace("__GOOGLE_BTN__", google_btn_html()))
         if path == "/forum/register":
             if user:
                 return self.redirect("/forum")
-            return self.send_html(200, REGISTER_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user)).replace("__FLASH__", flash_html(self)))
+            return self.send_html(200, REGISTER_HTML.replace("__CSS__", BASE_CSS).replace("__NAV__", nav_html(user)).replace("__FLASH__", flash_html(self)).replace("__GOOGLE_BTN__", google_btn_html()))
         return self.send_error_json(404, "not found")
 
     def admin_page(self, token):
@@ -772,6 +800,106 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/forum/delete_topic":
             return self.forum_delete_topic()
         return self.send_error_json(404, "not found")
+
+    def google_login_start(self):
+        if not google_enabled():
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Вход через Google не настроен"))
+        state = secrets.token_urlsafe(24)
+        params = urllib.parse.urlencode({
+            "client_id": GOOGLE_CLIENT_ID,
+            "redirect_uri": GOOGLE_REDIRECT_URI,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "prompt": "select_account",
+        })
+        url = GOOGLE_AUTH_URL + "?" + params
+        secure = "; Secure" if GOOGLE_REDIRECT_URI.startswith("https://") else ""
+        self.redirect(url, cookie=f"gstate={state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600{secure}")
+
+    def google_login_callback(self, q):
+        if not google_enabled():
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Вход через Google не настроен"))
+        if q.get("error"):
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Google: " + q.get("error", [""])[0]))
+        code = q.get("code", [""])[0]
+        state = q.get("state", [""])[0]
+        if not code or not state:
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Google: нет кода авторизации"))
+        # проверяем state из cookie
+        cookie_state = ""
+        raw = self.headers.get("Cookie")
+        if raw:
+            c = SimpleCookie()
+            try:
+                c.load(raw)
+                if c.get("gstate"):
+                    cookie_state = c["gstate"].value
+            except Exception:
+                pass
+        if not cookie_state or not hmac.compare_digest(cookie_state, state):
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Google: неверный state, попробуйте ещё раз"))
+        try:
+            body = urllib.parse.urlencode({
+                "code": code,
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "redirect_uri": GOOGLE_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            }).encode("utf-8")
+            req = urllib.request.Request(GOOGLE_TOKEN_URL, data=body,
+                                         headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "mawine-ae/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                tok = json.loads(r.read().decode("utf-8", "replace"))
+            access = tok.get("access_token")
+            if not access:
+                raise RuntimeError("нет access_token")
+            req2 = urllib.request.Request(GOOGLE_USERINFO_URL,
+                                          headers={"Authorization": "Bearer " + access, "User-Agent": "mawine-ae/1.0"})
+            with urllib.request.urlopen(req2, timeout=20) as r:
+                info = json.loads(r.read().decode("utf-8", "replace"))
+            sub = str(info.get("sub") or "")
+            email = str(info.get("email") or "").strip()
+            verified = info.get("email_verified") is True or str(info.get("email_verified")).lower() == "true"
+            if not sub or not email:
+                raise RuntimeError("Google не вернул sub/email")
+            if not verified:
+                raise RuntimeError("email в Google не подтверждён")
+        except Exception as e:
+            return self.redirect("/forum/login?err=" + urllib.parse.quote("Google: " + str(e)[:120]))
+        con = db()
+        try:
+            row = con.execute("SELECT * FROM users WHERE google_sub=?", (sub,)).fetchone()
+            uid = row["id"] if row else None
+            if uid is None:
+                # если такой email уже есть у обычного аккаунта — привязываем Google к нему
+                row = con.execute("SELECT * FROM users WHERE email=? COLLATE NOCASE", (email,)).fetchone()
+                if row:
+                    uid = row["id"]
+                    con.execute("UPDATE users SET google_sub=? WHERE id=?", (sub, uid))
+                else:
+                    base = re.sub(r"[^A-Za-z0-9_\-]", "", email.split("@")[0])[:16] or "user"
+                    if len(base) < 3:
+                        base = "user" + base
+                    name = base
+                    n = 1
+                    while con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
+                        name = (base[:15] + str(n))[:20]
+                        n += 1
+                    salt, ph = hash_password(secrets.token_urlsafe(24))
+                    cur = con.execute("INSERT INTO users(username, salt, pass_hash, created_at, google_sub, email) VALUES(?,?,?,?,?,?)",
+                                      (name, salt, "!" + ph, int(time.time()), sub, email))
+                    uid = cur.lastrowid
+            else:
+                con.execute("UPDATE users SET email=? WHERE id=?", (email, uid))
+            token = secrets.token_urlsafe(32)
+            con.execute("INSERT INTO sessions(token, user_id, created_at) VALUES(?,?,?)", (token, uid, int(time.time())))
+            con.commit()
+        finally:
+            con.close()
+        secure = "; Secure" if GOOGLE_REDIRECT_URI.startswith("https://") else ""
+        return self.redirect("/forum?msg=" + urllib.parse.quote("Вы вошли через Google"),
+                             cookie=f"sid={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={30*86400}{secure}")
 
     def forum_login(self):
         form = self.read_form()
