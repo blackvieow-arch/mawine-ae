@@ -6,7 +6,12 @@ QEMU 8.2.4, собственным binder-демоном (`mawine-binderd`) и �
 **Статус:** PoC работает — Samsung Galaxy S5 mini (SM-G800F, Android 6.0.1, TouchWiz)
 загружается на Linux до экрана блокировки за ~45 секунд, `sys.boot_completed=1`,
 работает ввод мышью (тап и свайп — разблокировка до рабочего стола), кнопки устройства, снимается скриншот.
+**Android 1.6 Donut (SDK)** импортируется новым импортёром и загружается на Linux до рабочего стола
+(обои, поиск Google, Dialer/Contacts/Browser) за ~25–30 секунд — с фиксами старого HAL датчиков,
+`libui` touch и `cacheflush` → `mprotect`. 64-битный N64-раннер (`qemu-aarch64` + `libaemu64_37.so` +
+`libbinderd64_37.so`) доводит Android 17 GSI arm64 до `sys.boot_completed=1`.
 
+![Android 1.6 на Linux](https://raw.githubusercontent.com/blackvieow-arch/mawine-ae/main/docs/assets/linux-a16.png)
 ![S5 mini на Linux](https://raw.githubusercontent.com/blackvieow-arch/mawine-ae/main/docs/assets/linux-s5mini.png)
 
 ## Что входит
@@ -88,8 +93,13 @@ PID процессов на хосте превышают 65535.
 
 ## Что проверено
 
+- **Android 1.6 Donut (SDK)**: импорт `android16-sdk.zip` новым импортёром (в логе `libc: cacheflush()
+  marks generated code executable`, `libui: touchscreen class enabled`, `framebuffer 480x800`),
+  загрузка до рабочего стола за ~25–30 с (`dev.bootcomplete=1`), скриншот выше.
 - Samsung SM-G800F (S5 mini), Android 6.0.1 TouchWiz: локскрин, `sys.boot_completed=1`
   за ~43–47 с, SystemUI/Launcher, RIL-заглушка (`telephony connected`).
+- **Каталог прошивок в GUI**: список с `https://mawine-ae.duckdns.org`, поиск, скачивание (проверено:
+  Android 1.6 SDK 62 МБ через два SOCKS5-прокси параллельно ~9.6 с на ПК) и автоимпорт.
 - Импорт прошивок на Linux: ZIP Samsung SM-G800F 6.0.1 (2.0 ГБ дерева, 2498 файлов, 60 `.odex` сохранены,
   метаданные совпали с эталонным образом), Biftor SlimKat 4.4.4, путь с пробелами/кириллицей; после импорта
   выставляются настройки рабочего стола (`gpu=false, hwui=false, audio=false`) и выполняется `TreeFixer.fixup()`.
