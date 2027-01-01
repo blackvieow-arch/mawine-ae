@@ -285,7 +285,7 @@
     <string name="m_catalog_url_sub">Пусто — встроенный каталог. Пример: http://host:8080</string>
     <string name="m_catalog_url_default">встроенный (%1$s)</string>
     <string name="m_catalog_proxy">Прокси для каталога</string>
-    <string name="m_catalog_proxy_sub">Пусто — без прокси. Если прямой адрес недоступен, запросы пойдут через прокси: socks5://user:pass@host:port или http://user:pass@host:port</string>
+    <string name="m_catalog_proxy_sub">Пусто — без прокси. Если прямой адрес недоступен, запросы пойдут через прокси: socks5://user:pass@host:port или http://user:pass@host:port. Можно указать несколько через запятую — используются по очереди, а при скачивании параллельно</string>
     <string name="m_catalog_proxy_off">не используется</string>
     <string name="m_cat_egg">Мяу! 🐾</string>
 </resources>

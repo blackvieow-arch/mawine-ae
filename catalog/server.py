@@ -32,6 +32,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import ssl
 import sys
@@ -562,9 +563,28 @@ def render_topic(handler, user, tid):
 
 # ----------------------------------------------------------------------------- HTTP handler
 
+class DualServer(ThreadingHTTPServer):
+    """Один сокет на IPv4+IPv6 (:: с IPV6_V6ONLY=0): IPv4-клиенты приходят как v4-mapped."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MawineCatalog/2.0"
     protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        try:
+            self.request.settimeout(30)
+        except Exception:
+            pass
+        super().setup()
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -1074,10 +1094,12 @@ def main():
             tls_ctx = None
     for port in ports:
         try:
-            srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+            srv = DualServer(("::", port), Handler)
             srv.daemon_threads = True
             if tls_ctx is not None and port == HTTPS_PORT:
-                srv.socket = tls_ctx.wrap_socket(srv.socket, server_side=True)
+                # handshake is done lazily in the per-connection thread (not in accept()): a client
+                # that connects and sends no ClientHello must not freeze the whole HTTPS listener
+                srv.socket = tls_ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
             servers.append(srv)
             print(f"mawine catalog on :{port}{' (https)' if tls_ctx is not None and port == HTTPS_PORT else ''}", flush=True)
         except Exception as e:

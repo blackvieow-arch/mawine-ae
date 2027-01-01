@@ -286,7 +286,7 @@
     <string name="m_catalog_url_sub">Empty — the built-in catalog. Example: http://host:8080</string>
     <string name="m_catalog_url_default">built-in (%1$s)</string>
     <string name="m_catalog_proxy">Catalog proxy</string>
-    <string name="m_catalog_proxy_sub">Empty — no proxy. If the direct address is unreachable, requests are retried through this proxy: socks5://user:pass@host:port or http://user:pass@host:port</string>
+    <string name="m_catalog_proxy_sub">Empty — no proxy. If the direct address is unreachable, requests are retried through this proxy: socks5://user:pass@host:port or http://user:pass@host:port. You can list several proxies separated by commas — they are used in order / in parallel for downloads</string>
     <string name="m_catalog_proxy_off">not used</string>
     <string name="m_cat_egg">Meow! 🐾</string>
 </resources>
