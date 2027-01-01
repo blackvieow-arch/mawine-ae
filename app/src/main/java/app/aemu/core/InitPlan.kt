@@ -173,6 +173,15 @@ object InitPlan {
         out.addAll(sf, hals.map { it.copy(delayMs = 100, optional = false) })
         val z = out.indexOfFirst { it.name == "zygote" }.let { if (it < 0) out.size else it }
         out.addAll(z, rest)
+        // Android 1.5–2.3: debuggerd is a plain daemon with its own abstract socket; without it a crashing
+        // system_server dies silently (no tombstone, no stack), which hides every bug of the old framework
+        if (api <= 9) {
+            val dbg = rc.services["debuggerd"]
+            if (dbg != null && File(root, dbg.argv.first().removePrefix("/")).isFile && out.none { it.name == "debuggerd" }) {
+                out.add(out.indexOfFirst { it.name == "zygote" }.let { if (it < 0) out.size else it },
+                    toService(dbg, Rule("debuggerd", delayMs = 100, restart = true)))
+            }
+        }
         return out
     }
 

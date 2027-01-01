@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -174,7 +175,7 @@ fun MachineCard(
 
 /** "+": an M3 Expressive FAB menu — import a firmware file, or open the firmware library. */
 @Composable
-fun HomeFab(expanded: Boolean, onToggle: (Boolean) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit) {
+fun HomeFab(expanded: Boolean, onToggle: (Boolean) -> Unit, onImport: () -> Unit, onLibrary: () -> Unit, onCatalog: () -> Unit) {
     FloatingActionButtonMenu(
         expanded = expanded,
         button = {
@@ -188,6 +189,8 @@ fun HomeFab(expanded: Boolean, onToggle: (Boolean) -> Unit, onImport: () -> Unit
             text = { Text(stringResource(R.string.add_import)) })
         FloatingActionButtonMenuItem(onClick = { onToggle(false); onLibrary() }, icon = { Icon(Icons.Rounded.Inventory2, null) },
             text = { Text(stringResource(R.string.lib_title)) })
+        FloatingActionButtonMenuItem(onClick = { onToggle(false); onCatalog() }, icon = { Icon(Icons.Rounded.Public, null) },
+            text = { Text(stringResource(R.string.m_catalog)) })
     }
 }
 

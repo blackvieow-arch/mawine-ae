@@ -48,6 +48,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -114,6 +115,8 @@ private fun AppSettings(onBack: () -> Unit, onRestyle: () -> Unit) {
     val ctx = LocalContext.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var langDialog by remember { mutableStateOf(false) }
+    var catalogDialog by remember { mutableStateOf(false) }
+    var proxyDialog by remember { mutableStateOf(false) }
     var defaults by remember { mutableStateOf(AppPrefs.defaults(ctx)) }
     var theme by remember { mutableStateOf(AppPrefs.theme(ctx)) }
     var dynamic by remember { mutableStateOf(AppPrefs.dynamicColor(ctx)) }
@@ -207,6 +210,19 @@ private fun AppSettings(onBack: () -> Unit, onRestyle: () -> Unit) {
             }
 
             item {
+                Section(stringResource(R.string.m_catalog)) {
+                    Row_(Icons.Rounded.Public, stringResource(R.string.m_catalog_url),
+                        AppPrefs.catalogUrl(ctx).ifEmpty { stringResource(R.string.m_catalog_url_default, app.aemu.core.Catalog.DEFAULT_URL) }) {
+                        catalogDialog = true
+                    }
+                    Row_(Icons.Rounded.Public, stringResource(R.string.m_catalog_proxy),
+                        AppPrefs.catalogProxy(ctx).ifEmpty { stringResource(R.string.m_catalog_proxy_off) }) {
+                        proxyDialog = true
+                    }
+                }
+            }
+
+            item {
                 Section(stringResource(R.string.as_appearance)) {
                     Row_(Icons.Rounded.Translate, stringResource(R.string.as_language), langName) { langDialog = true }
                     Text(stringResource(R.string.as_theme), style = MaterialTheme.typography.labelLarge,
@@ -267,6 +283,50 @@ private fun AppSettings(onBack: () -> Unit, onRestyle: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (catalogDialog) {
+        var url by remember { mutableStateOf(AppPrefs.catalogUrl(ctx)) }
+        AlertDialog(
+            onDismissRequest = { catalogDialog = false },
+            title = { Text(stringResource(R.string.m_catalog_url)) },
+            text = {
+                Column {
+                    OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
+                        placeholder = { Text(app.aemu.core.Catalog.DEFAULT_URL) }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.m_catalog_url_sub), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                AppPrefs.setCatalogUrl(ctx, url)
+                catalogDialog = false
+            }) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = { catalogDialog = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    if (proxyDialog) {
+        var proxy by remember { mutableStateOf(AppPrefs.catalogProxy(ctx)) }
+        AlertDialog(
+            onDismissRequest = { proxyDialog = false },
+            title = { Text(stringResource(R.string.m_catalog_proxy)) },
+            text = {
+                Column {
+                    OutlinedTextField(value = proxy, onValueChange = { proxy = it }, singleLine = true,
+                        placeholder = { Text("socks5://user:pass@host:port") }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.m_catalog_proxy_sub), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                AppPrefs.setCatalogProxy(ctx, proxy)
+                proxyDialog = false
+            }) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = { proxyDialog = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 
     if (langDialog) {

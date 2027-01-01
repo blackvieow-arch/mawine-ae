@@ -196,6 +196,8 @@ class TreeFixer(
                 .flatMap { it.listFiles().orEmpty().filter { f -> f.isFile && f.name.endsWith(".apk") } }
                 .forEach { WebView64.prefer64(it, log) }
         vendorChecks()
+        legacyExecCacheflush()
+        legacyTouchClass()
         scriptShebangs()
         samsungEfs()
         keyLayout()
@@ -1039,6 +1041,24 @@ class TreeFixer(
      * Проверка отвечает на вызов подписанным ответом, который считает сама библиотека, — поэтому достаточно,
      * чтобы её внутренние проверки вернули «успех»: ответ получится честный.
      */
+    /** Android 1.5–2.2: cacheflush() в libc делает сгенерированный libpixelflinger код исполняемым (см. ElfPatch.execCacheflush). */
+    private fun legacyExecCacheflush() = runCatching {
+        if (img.api > 8) return@runCatching
+        val lib = File(root, "system/lib/libc.so")
+        if (!lib.isFile) return@runCatching
+        val n = ElfPatch.execCacheflush(lib)
+        if (n > 0) log("libc: cacheflush() marks generated code executable (old pixelflinger, API ${img.api})")
+    }.onFailure { log("libc: cacheflush patch failed: ${it.message}") }
+
+    /** Android 1.5–2.2: EventHub видит эмуляторное устройство ввода сенсорным (см. ElfPatch.legacyTouchClass). */
+    private fun legacyTouchClass() = runCatching {
+        if (img.api > 8) return@runCatching
+        val lib = File(root, "system/lib/libui.so")
+        if (!lib.isFile) return@runCatching
+        val n = ElfPatch.legacyTouchClass(lib)
+        if (n > 0) log("libui: touchscreen class enabled for old EventHub (API ${img.api})")
+    }.onFailure { log("libui: touch patch failed: ${it.message}") }
+
     private fun vendorChecks() = runCatching {
         val drvb = File(root, "system/lib/libmtk_drvb.so")
         if (drvb.isFile) {

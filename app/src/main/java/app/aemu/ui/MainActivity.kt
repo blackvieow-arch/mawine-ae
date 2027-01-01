@@ -15,6 +15,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +101,7 @@ import app.aemu.core.GuestImage
 import app.aemu.R
 import app.aemu.core.Diagnostics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.rounded.Settings
 import android.content.Context
 
@@ -198,10 +204,15 @@ fun Library(model: LibraryModel) {
     var help by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     var library by remember { mutableStateOf(false) }
+    var catalog by remember { mutableStateOf(false) }
     var containerFrom by remember { mutableStateOf<GuestImage?>(null) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val scope = rememberCoroutineScope()
+    // пасхалка: 8 тапов по названию — фото кота
+    var catTaps by remember { mutableStateOf(0) }
+    var catLastTap by remember { mutableStateOf(0L) }
+    var showCat by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
@@ -241,7 +252,14 @@ fun Library(model: LibraryModel) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
+                title = {
+                    Text(stringResource(R.string.app_name), modifier = Modifier.clickable {
+                        val now = System.currentTimeMillis()
+                        catTaps = if (now - catLastTap < 2500L) catTaps + 1 else 1
+                        catLastTap = now
+                        if (catTaps >= 8) { catTaps = 0; showCat = true }
+                    })
+                },
                 subtitle = { Text(stringResource(R.string.lib_subtitle)) },
                 actions = { IconButton(onClick = { shareDiagnosticsFrom(ctx) }) { Icon(Icons.Rounded.BugReport, stringResource(R.string.diag)) }
                     IconButton(onClick = { help = true }) { Icon(Icons.Rounded.Info, stringResource(R.string.help)) }
@@ -251,7 +269,8 @@ fun Library(model: LibraryModel) {
         },
         floatingActionButton = {
             HomeFab(expanded = addMenu, onToggle = { addMenu = it },
-                onImport = { pick.launch(arrayOf("*/*")) }, onLibrary = { library = true })
+                onImport = { pick.launch(arrayOf("*/*")) }, onLibrary = { library = true },
+                onCatalog = { catalog = true })
         },
     ) { pad ->
         val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
@@ -326,6 +345,7 @@ AlertDialog(
         )
     }
     if (help) HelpDialog(onDismiss = { help = false })
+    if (catalog) CatalogSheet(model, onDismiss = { catalog = false })
     if (library) LibrarySheet(images.filter { it.baseId.isEmpty() }, onDismiss = { library = false },
         onImportFile = { library = false; pick.launch(arrayOf("*/*")) },
         onImportFolder = { f -> library = false; model.import(android.net.Uri.fromFile(f)) },
@@ -344,6 +364,28 @@ AlertDialog(
         onInstall = { file -> AppUpdateManager.installApk(ctx, file) },
         onOpenUrl = { url -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
     )
+
+    if (showCat) {
+        Dialog(onDismissRequest = { showCat = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 8.dp,
+            ) {
+                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painter = painterResource(R.drawable.cat_egg),
+                        contentDescription = stringResource(R.string.m_cat_egg),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp).clip(RoundedCornerShape(20.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(stringResource(R.string.m_cat_egg), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { showCat = false }) { Text(stringResource(R.string.close)) }
+                }
+            }
+        }
+    }
 }
 
 @Composable

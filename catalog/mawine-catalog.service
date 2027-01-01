@@ -1,0 +1,21 @@
+[Unit]
+Description=mawine-ae ROM catalog
+After=network.target
+
+[Service]
+User=mawine
+WorkingDirectory=/opt/mawine-catalog
+ExecStart=/usr/bin/python3 /opt/mawine-catalog/server.py
+Environment=PORT=8080
+Environment=DATA_DIR=/opt/mawine-catalog/data
+Environment=ADMIN_TOKEN=CHANGE_ME_LONG_RANDOM_TOKEN
+Environment=MAX_UPLOAD_MB=2048
+Environment=MAX_TOTAL_GB=15
+# Environment=BASE_URL=http://YOUR_IP_OR_DOMAIN:8080
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

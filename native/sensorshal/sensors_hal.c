@@ -17,6 +17,7 @@
 extern int open(const char *path, int flags, ...);
 extern long read(int fd, void *buf, unsigned long n);
 extern int close(int fd);
+extern int dup(int fd);
 extern void *calloc(unsigned long n, unsigned long size);
 extern void free(void *p);
 extern int __system_property_get(const char *name, char *value);
@@ -25,6 +26,7 @@ extern int clock_gettime(int clk, struct timespec_ *ts);
 extern int nanosleep(const struct timespec_ *a, struct timespec_ *b);
 
 #define O_RDWR 2
+#define O_NONBLOCK 04000
 #define O_CLOEXEC 02000000
 #define EXPORT __attribute__((visibility("default")))
 
@@ -247,14 +249,180 @@ static int dev_close(struct hw_device *h) {
     return 0;
 }
 
-static int sensors_open(const struct hw_module *m, const char *id, struct hw_device **out) {
-    (void)id;
-    struct poll_device *d = calloc(1, sizeof(*d));
+
+/* ---------------------------------------------------------------------------------------------
+ * Android 1.5–2.2 (API 3–8): the old split control/data sensors HAL.
+ * com_android_server_SensorService and android_hardware_SensorManager call
+ *   control->open_data_source()  -> native_handle carrying the sensor FIFO fd
+ *   control->activate(handle, on), control->set_delay(ms), control->wake()
+ *   data->data_open(handle), data->poll(&sensors_data_t)
+ * The 2.3+ poll API above has a different vtable; called from 1.x, set_delay lands on poll()
+ * and blocks system_server forever (WindowManager deadlock on screen off -> screenTurnedOn).
+ * The 1.6 (API 4) control vtable has no close_data_source slot, 2.0+ (API 5–8) has it.
+ * ------------------------------------------------------------------------------------------- */
+struct old_native_handle { int version, numFds, numInts, data[1]; };
+struct old_sensors_vec { float v[3]; int8_t status; uint8_t reserved[3]; };
+struct old_sensors_data { int sensor; struct old_sensors_vec vector; int64_t time; uint32_t reserved; };
+typedef char old_vec_size_check[(sizeof(struct old_sensors_vec) == 16) ? 1 : -1];
+typedef char old_data_size_check[(sizeof(struct old_sensors_data) == 40) ? 1 : -1];
+typedef char old_data_time_offset_check[(__builtin_offsetof(struct old_sensors_data, time) == 24) ? 1 : -1];
+
+static uint32_t old_active_mask;
+
+static struct old_native_handle *old_make_handle(void) {
+    int fd = open("/dev/aemu_sensors", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct old_native_handle *h = calloc(1, 20);
+    if (!h) { close(fd); return 0; }
+    h->version = 16; /* sizeof(native_handle_t) on 32-bit bionic */
+    h->numFds = 1;
+    h->numInts = 0;
+    h->data[0] = fd;
+    return h;
+}
+
+static int old_activate_handle(int handle, int enabled) {
+    int i = index_for_handle(handle);
+    if (i < 0) return -22;
+    if (enabled) old_active_mask |= (1u << i); else old_active_mask &= ~(1u << i);
+    return 0;
+}
+
+struct old_ctrl_16 {
+    struct hw_device common;
+    struct old_native_handle *(*open_data_source)(struct old_ctrl_16 *d);
+    int (*activate)(struct old_ctrl_16 *d, int handle, int enabled);
+    int (*set_delay)(struct old_ctrl_16 *d, int32_t ms);
+    int (*wake)(struct old_ctrl_16 *d);
+};
+struct old_ctrl_20 {
+    struct hw_device common;
+    struct old_native_handle *(*open_data_source)(struct old_ctrl_20 *d);
+    int (*close_data_source)(struct old_ctrl_20 *d);
+    int (*activate)(struct old_ctrl_20 *d, int handle, int enabled);
+    int (*set_delay)(struct old_ctrl_20 *d, int32_t ms);
+    int (*wake)(struct old_ctrl_20 *d);
+};
+
+static int old_ctrl_close(struct hw_device *h) { free(h); return 0; }
+
+static struct old_native_handle *c16_open(struct old_ctrl_16 *d) { (void)d; return old_make_handle(); }
+static int c16_activate(struct old_ctrl_16 *d, int handle, int enabled) { (void)d; return old_activate_handle(handle, enabled); }
+static int c16_set_delay(struct old_ctrl_16 *d, int32_t ms) { (void)d; (void)ms; return 0; }
+static int c16_wake(struct old_ctrl_16 *d) { (void)d; return 0; }
+
+static struct old_native_handle *c20_open(struct old_ctrl_20 *d) { (void)d; return old_make_handle(); }
+static int c20_close_data_source(struct old_ctrl_20 *d) { (void)d; return 0; }
+static int c20_activate(struct old_ctrl_20 *d, int handle, int enabled) { (void)d; return old_activate_handle(handle, enabled); }
+static int c20_set_delay(struct old_ctrl_20 *d, int32_t ms) { (void)d; (void)ms; return 0; }
+static int c20_wake(struct old_ctrl_20 *d) { (void)d; return 0; }
+
+struct old_data {
+    struct hw_device common;
+    int (*data_open)(struct old_data *d, struct old_native_handle *nh);
+    int (*data_close)(struct old_data *d);
+    int (*poll)(struct old_data *d, struct old_sensors_data *data);
+    int fd;
+    volatile int closed;
+};
+
+static int old_data_open_call(struct old_data *d, struct old_native_handle *nh) {
+    int fd = -1;
+    if (nh && nh->numFds > 0 && nh->data[0] >= 0) fd = dup(nh->data[0]);
+    if (fd < 0) fd = open("/dev/aemu_sensors", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    d->fd = fd;
+    d->closed = 0;
+    return 0;
+}
+static int old_data_close_call(struct old_data *d) { (void)d; return 0; }
+static int old_data_poll_call(struct old_data *d, struct old_sensors_data *out) {
+    for (;;) {
+        if (d->closed) return -1;
+        int32_t rec[4];
+        long n = d->fd >= 0 ? read(d->fd, rec, sizeof(rec)) : -1;
+        if (n == (long)sizeof(rec)) {
+            int idx = index_for_type(rec[0]);
+            if (idx < 0) continue;
+            /* 1.x clients have no per-process active mask (control runs in system_server, the
+             * reader in the app), so every record is passed on; SensorManager drops sensors
+             * without a listener itself. */
+            unsigned char *p = (unsigned char *)out;
+            for (unsigned i = 0; i < sizeof(*out); i++) p[i] = 0;
+            out->sensor = sensors[idx].handle;
+            out->vector.v[0] = *(float *)&rec[1];
+            out->vector.v[1] = *(float *)&rec[2];
+            out->vector.v[2] = *(float *)&rec[3];
+            out->vector.status = 3; /* SENSOR_STATUS_ACCURACY_HIGH */
+            out->time = now_ns();
+            return sensors[idx].handle;
+        }
+        struct timespec_ ts = { 0, 20000000 };
+        nanosleep(&ts, 0);
+    }
+}
+static int old_data_close_dev(struct hw_device *h) {
+    struct old_data *d = (struct old_data *)h;
+    d->closed = 1;
+    if (d->fd >= 0) close(d->fd);
+    free(d);
+    return 0;
+}
+
+static int old_ctrl_open(const struct hw_module *m, int api, struct hw_device **out) {
+    if (api <= 4) {
+        struct old_ctrl_16 *d = calloc(1, sizeof(*d));
+        if (!d) return -12;
+        d->common.tag = HARDWARE_DEVICE_TAG;
+        d->common.module = (struct hw_module *)m;
+        d->common.close = old_ctrl_close;
+        d->open_data_source = c16_open;
+        d->activate = c16_activate;
+        d->set_delay = c16_set_delay;
+        d->wake = c16_wake;
+        *out = &d->common;
+        return 0;
+    }
+    struct old_ctrl_20 *d = calloc(1, sizeof(*d));
     if (!d) return -12;
+    d->common.tag = HARDWARE_DEVICE_TAG;
+    d->common.module = (struct hw_module *)m;
+    d->common.close = old_ctrl_close;
+    d->open_data_source = c20_open;
+    d->close_data_source = c20_close_data_source;
+    d->activate = c20_activate;
+    d->set_delay = c20_set_delay;
+    d->wake = c20_wake;
+    *out = &d->common;
+    return 0;
+}
+
+static int old_data_open_dev(const struct hw_module *m, struct hw_device **out) {
+    struct old_data *d = calloc(1, sizeof(*d));
+    if (!d) return -12;
+    d->common.tag = HARDWARE_DEVICE_TAG;
+    d->common.module = (struct hw_module *)m;
+    d->common.close = old_data_close_dev;
+    d->data_open = old_data_open_call;
+    d->data_close = old_data_close_call;
+    d->poll = old_data_poll_call;
+    d->fd = -1;
+    *out = &d->common;
+    return 0;
+}
+
+static int sensors_open(const struct hw_module *m, const char *id, struct hw_device **out) {
     char sdk[92] = { 0 };
     __system_property_get("ro.build.version.sdk", sdk);
     int api = 0;
     for (int i = 0; sdk[i] >= '0' && sdk[i] <= '9'; i++) api = api * 10 + (sdk[i] - '0');
+    /* Android 1.5–2.2: the old control/data sensors HAL (id is "control" or "data") */
+    if (api > 0 && api <= 8) {
+        if (id && id[0] == 'd') return old_data_open_dev(m, out);
+        return old_ctrl_open(m, api, out);
+    }
+    struct poll_device *d = calloc(1, sizeof(*d));
+    if (!d) return -12;
     d->common.tag = HARDWARE_DEVICE_TAG;
     /* HARDWARE_DEVICE_API_VERSION(major, minor) = (major << 24) | (minor << 16) | header version */
     /* 8.0+: the HIDL wrapper compares with SENSORS_DEVICE_API_VERSION_1_3 exactly, header version (1) included */

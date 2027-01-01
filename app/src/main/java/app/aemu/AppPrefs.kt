@@ -52,6 +52,14 @@ object AppPrefs {
     fun autoCheckUpdates(ctx: Context): Boolean = sp(ctx).getBoolean("auto_check_updates", true)
     fun setAutoCheckUpdates(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("auto_check_updates", v).apply()
 
+    /** Свой адрес каталога прошивок (пусто — встроенный). */
+    fun catalogUrl(ctx: Context): String = sp(ctx).getString("catalog_url", "") ?: ""
+    fun setCatalogUrl(ctx: Context, v: String) = sp(ctx).edit().putString("catalog_url", v.trim()).apply()
+
+    /** Прокси для каталога, если прямой адрес недоступен: socks5://user:pass@host:port или http://... */
+    fun catalogProxy(ctx: Context): String = sp(ctx).getString("catalog_proxy", "") ?: ""
+    fun setCatalogProxy(ctx: Context, v: String) = sp(ctx).edit().putString("catalog_proxy", v.trim()).apply()
+
     fun lastUpdateCheck(ctx: Context): Long = sp(ctx).getLong("last_update_check", 0L)
     fun setLastUpdateCheck(ctx: Context, v: Long) = sp(ctx).edit().putLong("last_update_check", v).apply()
 

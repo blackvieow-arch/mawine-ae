@@ -268,4 +268,24 @@
     <string name="m_host_apps_search">Поиск приложений</string>
     <string name="m_host_apps_loading">Загрузка приложений…</string>
     <string name="m_host_apps_empty">Нет приложений</string>
+    <string name="m_catalog">Каталог прошивок</string>
+    <string name="m_catalog_sub">Прошивки, которыми поделились пользователи: нажми «Скачать», чтобы импортировать и создать машину</string>
+    <string name="m_catalog_refresh">Обновить</string>
+    <string name="m_catalog_upload">Залить прошивку</string>
+    <string name="m_catalog_search">Поиск: название, устройство, Android…</string>
+    <string name="m_catalog_loading">Загрузка каталога…</string>
+    <string name="m_catalog_empty">В каталоге пока нет прошивок.</string>
+    <string name="m_catalog_error">Не удалось загрузить каталог: %1$s</string>
+    <string name="m_catalog_download">Скачать</string>
+    <string name="m_catalog_cancel">Отмена</string>
+    <string name="m_catalog_downloading">Скачивание… %1$s</string>
+    <string name="m_catalog_downloaded">Скачано, запускаю импорт…</string>
+    <string name="m_catalog_by">залил: %1$s</string>
+    <string name="m_catalog_url">Адрес каталога</string>
+    <string name="m_catalog_url_sub">Пусто — встроенный каталог. Пример: http://host:8080</string>
+    <string name="m_catalog_url_default">встроенный (%1$s)</string>
+    <string name="m_catalog_proxy">Прокси для каталога</string>
+    <string name="m_catalog_proxy_sub">Пусто — без прокси. Если прямой адрес недоступен, запросы пойдут через прокси: socks5://user:pass@host:port или http://user:pass@host:port</string>
+    <string name="m_catalog_proxy_off">не используется</string>
+    <string name="m_cat_egg">Мяу! 🐾</string>
 </resources>

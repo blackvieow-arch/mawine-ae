@@ -162,7 +162,8 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         val sd = Sdcard.setup(ctx, paths, img, ::log)
         RecoveryImage.prepare(paths, sd, settings)
         input.rateHz = settings.touchHz
-        input.mtMode = settings.mtMode
+        // Android 1.5–2.1 не знает ABS_MT_*: только одиночное касание ABS_X/ABS_Y/BTN_TOUCH
+        input.mtMode = if (img.api in 1..7) 4 else settings.mtMode
         input.serve()
         // recovery's minui opens /dev/input/event* through openat():
         // a FIFO there gets the raw input_event stream straight from InputService
@@ -465,7 +466,7 @@ class GuestVm(val ctx: Context, val img: GuestImage) {
         // 3. службы хоста
         props.serve()
         input.rateHz = s.touchHz
-        input.mtMode = s.mtMode
+        input.mtMode = if (img.api in 1..7) 4 else s.mtMode
         input.wide = engine == Engine.N64
         input.serve()
         frames.serve()

@@ -269,4 +269,24 @@
     <string name="m_host_apps_search">Search apps</string>
     <string name="m_host_apps_loading">Loading apps…</string>
     <string name="m_host_apps_empty">No apps</string>
+    <string name="m_catalog">Firmware catalog</string>
+    <string name="m_catalog_sub">Firmware shared by the community: tap Download to import it as a new machine</string>
+    <string name="m_catalog_refresh">Refresh</string>
+    <string name="m_catalog_upload">Upload firmware</string>
+    <string name="m_catalog_search">Search: name, device, Android…</string>
+    <string name="m_catalog_loading">Loading catalog…</string>
+    <string name="m_catalog_empty">No firmware in the catalog yet.</string>
+    <string name="m_catalog_error">Could not load the catalog: %1$s</string>
+    <string name="m_catalog_download">Download</string>
+    <string name="m_catalog_cancel">Cancel</string>
+    <string name="m_catalog_downloading">Downloading… %1$s</string>
+    <string name="m_catalog_downloaded">Downloaded, starting import…</string>
+    <string name="m_catalog_by">uploaded by %1$s</string>
+    <string name="m_catalog_url">Catalog address</string>
+    <string name="m_catalog_url_sub">Empty — the built-in catalog. Example: http://host:8080</string>
+    <string name="m_catalog_url_default">built-in (%1$s)</string>
+    <string name="m_catalog_proxy">Catalog proxy</string>
+    <string name="m_catalog_proxy_sub">Empty — no proxy. If the direct address is unreachable, requests are retried through this proxy: socks5://user:pass@host:port or http://user:pass@host:port</string>
+    <string name="m_catalog_proxy_off">not used</string>
+    <string name="m_cat_egg">Meow! 🐾</string>
 </resources>
