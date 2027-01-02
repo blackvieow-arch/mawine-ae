@@ -214,6 +214,18 @@ struct kstat {
     int st_blksize, __pad2; i64 st_blocks; i64 at, atn, mt, mtn, ct, ctn; u32 __u4, __u5;
 };
 
+// bionic's prop_area::map_fd_ro (Android 12+) refuses a property area that is not root-owned and 0444-ish
+// (no group/other write): on a filesystem that shows every file as 0777 (NTFS/exFAT/FAT) properties would read
+// empty and every process would think the image is older than Android 12 ("derive_classpath must only be run...")
+static void fix_props_stat(struct kstat *st) {
+    if (!g_props[0] || (st->st_mode & 0170000) != 0100000) return;
+    struct kstat ps;
+    if (S4(NR_newfstatat, AT_FDCWD, g_props, &ps, 0) == 0 && ps.st_dev == st->st_dev && ps.st_ino == st->st_ino) {
+        st->st_uid = 0; st->st_gid = 0;
+        st->st_mode = (st->st_mode & 0170000) | 0444;
+    }
+}
+
 // files of the image belong to the app's uid; the guest expects its own system to belong to root
 static void fake_owner(struct kstat *st) {
     if (st->st_uid == g_real_uid) st->st_uid = 0;
@@ -222,6 +234,7 @@ static void fake_owner(struct kstat *st) {
         // the importer keeps everything 0700/0600: show the usual world-readable modes
         st->st_mode |= ((st->st_mode & 0500) >> 3) | ((st->st_mode & 0500) >> 6);
     }
+    fix_props_stat(st);
 }
 
 // ---------------------------------------------------------------------------------------------------- ashmem
